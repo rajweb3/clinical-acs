@@ -1,0 +1,8 @@
+Portions of speech region merging and speaker interval intersection
+are adapted from the work of Max Bain, copyright 2024.
+The full BSD 2-Clause terms are included in LICENSE-BSD-2-Clause.txt.
+Public source revision 46a4714dd56f39ff83c037dd63680abfcd287178
+  vads/vad.py, Vad.merge_chunks -> vads/windows.py, merge_chunks
+  diarize.py, IntervalTree.query and assign_word_speakers -> attribution.py
+Changes include integer sample coordinates, gap and size limits, union of
+same-speaker intervals and explicit unresolved attribution.

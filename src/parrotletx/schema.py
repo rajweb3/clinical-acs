@@ -1,0 +1,77 @@
+"""Half-open sample intervals on the original 16 kHz timeline."""
+from dataclasses import dataclass
+from typing import Protocol, Sequence
+
+RATE = 16000
+
+
+@dataclass(frozen=True, order=True)
+class Span:
+    start: int
+    end: int
+
+    def __post_init__(self):
+        if type(self.start) is not int or type(self.end) is not int or not 0 <= self.start < self.end:
+            raise ValueError("Expected a positive interval in integer samples")
+
+
+@dataclass(frozen=True)
+class Chunk:
+    id: str
+    span: Span
+    text: str
+
+
+@dataclass(frozen=True)
+class Word:
+    chunk_id: str
+    text: str
+    span: Span | None
+    status: str = "aligned"
+
+    def __post_init__(self):
+        if (self.span is not None) != (self.status == "aligned"):
+            raise ValueError("Timing and alignment status disagree")
+
+
+@dataclass(frozen=True)
+class Turn:
+    span: Span
+    speaker: str
+
+    def __post_init__(self):
+        if not self.speaker:
+            raise ValueError("Empty speaker label")
+
+
+@dataclass(frozen=True)
+class Timeline:
+    regular: Sequence[Turn]
+    exclusive: Sequence[Turn] | None = None
+
+
+@dataclass(frozen=True)
+class Attribution:
+    word: Word
+    speaker_id: str | None
+    reason: str
+    overlap: bool | None
+    coverage: float
+    role: str = "unknown"
+
+
+class VAD(Protocol):
+    def detect(self, audio) -> Sequence[Span]: ...
+
+
+class ASR(Protocol):
+    max_batch_size: int
+    def transcribe_batch(self, clips: dict[str, object]) -> dict[str, str]: ...
+
+
+class Aligner(Protocol):
+    def align(self, clip, chunk: Chunk) -> Sequence[Word]: ...
+
+
+class Diarizer(Protocol):
+    def diarize(self, audio) -> Timeline: ...
