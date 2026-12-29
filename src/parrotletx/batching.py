@@ -6,8 +6,8 @@ import sys
 from .schema import RATE, Chunk
 
 
-def transcribe_windows(audio, windows, asr, batch_size=1, *, retries=None):
-    if not 1 <= batch_size <= asr.max_batch_size:
+def transcribe_windows(audio, windows, asr, batch_size=1, *, retries=None, progress_callback=None):
+    if type(batch_size) is not int or not 1 <= batch_size <= asr.max_batch_size:
         raise ValueError("Batch size exceeds the provider capability")
     previous = 0
     for span in windows:
@@ -40,8 +40,11 @@ def transcribe_windows(audio, windows, asr, batch_size=1, *, retries=None):
         return dispatch(items[:mid]) + dispatch(items[mid:])
 
     items = [(f"c{i:03}", s) for i, s in enumerate(windows, 1)]
-    return [
-        chunk
-        for i in range(0, len(items), batch_size)
-        for chunk in dispatch(items[i : i + batch_size])
-    ]
+    chunks = []
+    for i in range(0, len(items), batch_size):
+        chunks.extend(dispatch(items[i : i + batch_size]))
+        if progress_callback is not None:
+            progress_callback(len(chunks) / len(items))
+    if not items and progress_callback is not None:
+        progress_callback(1.0)
+    return chunks

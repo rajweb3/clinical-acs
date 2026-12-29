@@ -6,8 +6,8 @@ Use Python 3.11 or 3.12, FFmpeg and a clean environment. The package also suppor
 
 ```bash
 python -m pip install -e '.[test]' scipy
-ruff check src tests
-ruff format --check src tests
+ruff check src tests examples
+ruff format --check src tests examples
 python -m unittest discover -s tests -v
 bash -n deploy/ec2.sh
 ```
@@ -21,6 +21,12 @@ OMP_NUM_THREADS=2 python -m unittest discover -s tests -v
 ```
 
 Check the skipped count. Synthetic tests cover batch IDs and failure recovery, forced cuts, sample offsets, blank handling, impossible CTC paths, source-text invariants, a mixed-language retry with two real boundaries, conflicting speakers, nested intervals, evaluation metrics, privacy, stale inputs, changed settings and checkpoint corruption. The tensor suite checks one versus two clips using tiny freshly initialized models. Those tests establish mechanics only.
+
+## Public API tests
+
+`tests/test_asr_api.py` exercises loading, reuse, batch overrides, VAD, progress, mixed language estimates, round-trip JSON, direct session handoff and error handling without downloads. `tests/test_public_native.py` creates a temporary, synthetic local model directory. It invokes the actual loader, tensor generation and batching on CPU and checks rejection of a damaged checkpoint. Its miniature neural networks are randomly initialized and its test manifest is scoped to the fixture. Never pass a test digest into a real model loader.
+
+Run `python examples/reuse_model.py --help` to see the standalone smoke test. On the T4 run the ASR-only check from [the deployment guide](AWS_DEPLOYMENT.md) before the full pipeline. Time the initial load separately from both recordings. Do not compare inference from different recordings as if the only change were model warm-up.
 
 ## Real model tests
 

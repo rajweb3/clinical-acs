@@ -2,7 +2,7 @@
 # Invoke from the repository root. No instance or existing service is changed.
 set -euo pipefail
 umask 077
-image=${PX_IMAGE:-parrotletx:0.2.0}
+image=${PX_IMAGE:-parrotletx:0.3.0}
 data=${PX_DATA:-"$HOME/parrotlet"}
 models=${PX_MODELS:-"$HOME/parrotletx-models"}
 results=${PX_RUNS:-"$HOME/parrotletx-runs"}
@@ -29,8 +29,8 @@ case "$action" in
       "$image" fetch --models /models "$@"
     exit 0
     ;;
-  replay|full|verify|doctor|control|batch) ;;
-  *) echo 'Usage: deploy/ec2.sh preflight | build | fetch hi en pyannote | doctor | verify | replay | full | control | batch'
+  asr|replay|full|verify|doctor|control|batch) ;;
+  *) echo 'Usage: deploy/ec2.sh preflight | build | fetch hi en pyannote | doctor | verify | asr | replay | full | control | batch'
      exit 2 ;;
 esac
 mkdir -p "$results"
@@ -41,6 +41,25 @@ common=(--rm --init --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size
         --user "$private_user" -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1)
 if [[ "$action" == doctor ]];then
   docker run "${common[@]}" "$image" doctor
+  exit 0
+fi
+if [[ "$action" == asr ]]; then
+  # Exercise the Python API with one model load. Only aggregate diagnostics leave the container.
+  shift
+  if (( $# == 0 )); then set -- sambhu1 sambhu2; fi
+  size=${PX_BATCH_SIZE:-1}
+  [[ "$size" =~ ^([1-9]|[12][0-9]|3[0-2])$ ]] || { echo 'Invalid batch size' >&2; exit 2; }
+  inputs=()
+  common+=(--mount "type=bind,src=$data/model,dst=/asr,readonly")
+  for name in "$@"; do
+    [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
+    [[ -r "$data/$name.wav" ]] || { echo 'Input WAV missing' >&2; exit 1; }
+    dst="/input-${#inputs[@]}.wav"
+    common+=(--mount "type=bind,src=$data/$name.wav,dst=$dst,readonly")
+    inputs+=("$dst")
+  done
+  docker run "${common[@]}" --entrypoint python "$image" /app/examples/reuse_model.py \
+    --checkpoint /asr --batch-size "$size" "${inputs[@]}"
   exit 0
 fi
 common+=(--mount "type=bind,src=$models,dst=/models,readonly")

@@ -99,3 +99,15 @@ def speech_windows(audio, regions, cfg):
         else:
             result.append(p)
     return result, cuts
+
+
+def plan_windows(audio, cfg, detector):
+    """One window policy for the persistent Python API and isolated workers."""
+    if cfg.vad == "energy":
+        import numpy as np
+
+        windows = energy_windows(audio) if np.any(audio) else []
+        return None, windows, [s.end for s in windows[:-1]]
+    regions = list(detector.detect(audio))
+    windows, cuts = speech_windows(audio, regions, cfg)
+    return regions, windows, cuts

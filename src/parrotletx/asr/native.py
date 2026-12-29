@@ -4,6 +4,7 @@ import ast
 import hashlib
 import json
 
+from ..config import MAX_BATCH_SIZE
 from ..schema import RATE
 
 SOURCE_DIGEST = "9d4b5d3fb55905b86a18294839313a20eb88cc3d8f62da1c9adf10486867acad"
@@ -76,7 +77,8 @@ class NativeASR:
     def __init__(self, encoder, projector, decoder, tokenizer, extractor, prompt, k, cfg):
         self.encoder, self.projector, self.decoder = encoder, projector, decoder
         self.tokenizer, self.extractor, self.k = tokenizer, extractor, k
-        self.max_batch_size = cfg.batch_size
+        # This is the scheduler ceiling. The requested batch is chosen per call.
+        self.max_batch_size = MAX_BATCH_SIZE
         self.max_tokens = cfg.max_tokens
         self.device = cfg.device
         self.ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]

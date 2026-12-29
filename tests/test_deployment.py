@@ -44,7 +44,36 @@ printf '%s\\0' "$@"
         self.assertEqual(cmd.returncode, 0, cmd.stderr)
         flags = cmd.stdout.decode().split("\0")[:-1]
         image = flags.index("local-test")
+        if args[0] == "asr":
+            return flags[:image], flags[image + 1 :]
         return flags[:image], parser().parse_args(flags[image + 1 :])
+
+    def test_persistent_asr(self):
+        (self.inputs / "second.wav").touch()
+        flags, args = self.invoke("asr", "sample", "second")
+        self.assertEqual(
+            args,
+            [
+                "/app/examples/reuse_model.py",
+                "--checkpoint",
+                "/asr",
+                "--batch-size",
+                "1",
+                "/input-0.wav",
+                "/input-1.wav",
+            ],
+        )
+        self.assertEqual(flags[flags.index("--entrypoint") + 1], "python")
+        self.assertEqual(flags[flags.index("--network") + 1], "none")
+        self.assertNotIn("HF_TOKEN", flags)
+        self.assertIn("--read-only", flags)
+        self.assertEqual(len([f for f in flags if f.startswith("type=bind")]), 3)
+        self.assertTrue(all(f.endswith(",readonly") for f in flags if f.startswith("type=bind")))
+        self.env["PX_BATCH_SIZE"] = "2"
+        self.assertEqual(self.invoke("asr", "sample")[1][4], "2")
+        self.invoke("asr", "sample", "missing", fail=True)
+        self.env["PX_BATCH_SIZE"] = "0"
+        self.invoke("asr", "sample", fail=True)
 
     def test_model_fetch_is_separate(self):
         flags, args = self.invoke("fetch", "hi", "en", "pyannote")

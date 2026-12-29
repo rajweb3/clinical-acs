@@ -8,9 +8,12 @@
 !src/parrotletx/**/*.py
 !src/parrotletx/*.py
 !src/parrotletx/models.lock.json
+!src/parrotletx/py.typed
 !deploy/
 !deploy/runtime.lock
 !configs/
 !configs/t4.yaml
+!examples/
+!examples/reuse_model.py
 **/__pycache__/
 **/*.egg-info/

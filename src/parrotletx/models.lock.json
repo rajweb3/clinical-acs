@@ -228,5 +228,23 @@
         "sha256": "7ad24338d844fb95985486eb1a464e32d229f6d7a03c9abe60f978bacf3f816e"
       }
     }
+  },
+  "voxlingua": {
+    "id": "speechbrain/lang-id-voxlingua107-ecapa",
+    "revision": "0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9",
+    "files": {
+      "classifier.ckpt": {
+        "size": 762555,
+        "sha256": "a50d9024ff58d317031c9787d4c6c614d454a87a8ef32f9d36338cd3ff57adbc"
+      },
+      "embedding_model.ckpt": {
+        "size": 84474355,
+        "sha256": "ab750d5c06d713477045fa798fab5d33e959dbc0dfe4de510a9a47844c79a19a"
+      },
+      "label_encoder.txt": {
+        "size": 2204,
+        "git_blob": "addb319892122ba2e7ddb4d01e0c87c4833dab38"
+      }
+    }
   }
 }

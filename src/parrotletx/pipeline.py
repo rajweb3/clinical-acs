@@ -19,6 +19,7 @@ from .schema import RATE, Chunk, Span, Timeline, Turn, Word
 from .session import make_session
 from .storage import Checkpoints, digest, locked, read, write
 from .transcribe import parse_chunks
+from .version import __version__
 from .workers import isolated
 
 
@@ -44,11 +45,19 @@ def run_pipeline(
     settings=None,
     *,
     chunks_path=None,
+    transcription=None,
     resume=False,
     registry=None,
     registry_revision=None,
 ):
     """Run one consultation. Custom factories must be importable, pickleable and versioned."""
+    if chunks_path is not None and transcription is not None:
+        raise ValueError("Provide either chunks_path or transcription")
+    if transcription is not None and (
+        not isinstance(transcription, dict) or transcription.get("schema") != "parrotletx/asr/1"
+    ):
+        raise ValueError("transcription must be a result from model.transcribe()")
+    replay = chunks_path is not None or transcription is not None
     cfg = settings or Settings()
     if registry and not registry_revision:
         raise ValueError("A custom registry needs a version for checkpoint invalidation")
@@ -112,7 +121,7 @@ def run_pipeline(
                     used[key] = {k: LOCK[key][k] for k in ("id", "revision")}
                 spec = dict(
                     audio=fingerprint,
-                    version="0.2.0",
+                    version=__version__,
                     runtime=runtime,
                     revision=registry_revision,
                     device=cfg.device,
@@ -129,13 +138,11 @@ def run_pipeline(
 
                 return cache.stage(name, spec, execute)
 
-            if chunks_path is not None:
-                original = read(chunks_path)
-                chunks = parse_chunks(original, len(audio))
+            if replay:
+                original = read(chunks_path) if chunks_path is not None else transcription
+                chunks = parse_chunks(original, len(audio), audio_sha256=fingerprint)
                 if isinstance(original, dict):
                     original_sha = (original.get("audio") or {}).get("sha256")
-                    if original_sha and original_sha != fingerprint:
-                        raise ValueError("Transcript recording fingerprint mismatch")
                     flags.extend(original.get("review_flags", []))
                     if original.get("transcript") is not None and original[
                         "transcript"
@@ -146,7 +153,9 @@ def run_pipeline(
                 if not original_sha:
                     flags.append({"issue": "replay_audio_identity_unverified"})
                 source = "replay"
-                if not chunks:
+                if not chunks and not (
+                    isinstance(original, dict) and original.get("schema") == "parrotletx/asr/1"
+                ):
                     raise ValueError("Replay requires at least one source chunk")
             else:
                 source = cfg.asr
@@ -194,14 +203,14 @@ def run_pipeline(
         if cfg.alignment == "none":
             flags.append({"issue": "alignment_disabled"})
         provenance = {
-            "package": "0.2.0",
+            "package": __version__,
             "runtime": runtime,
             "settings": public,
             "models": used,
             "registry_revision": registry_revision,
             "join_rule": "single_space",
         }
-        if chunks_path is not None:
+        if replay:
             provenance["replay_sha256"] = digest(original)
             if isinstance(original, dict):
                 provenance["original_revision"] = original.get("revision")

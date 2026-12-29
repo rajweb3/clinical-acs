@@ -8,9 +8,12 @@ The source of truth is [models.lock.json](../src/parrotletx/models.lock.json). V
 | `hi` | [Hindi wav2vec2](https://huggingface.co/theainerd/Wav2Vec2-large-xlsr-hindi) | `3020b7d543a987afd986f1a5a241d47c588fe865` |
 | `en` | [English wav2vec2](https://huggingface.co/facebook/wav2vec2-base-960h) | `22aad52d435eb6dbaf354bdad9b0da84ce7d6156` |
 | `kn` | [Kannada wav2vec2](https://huggingface.co/amoghsgopadi/wav2vec2-large-xlsr-kn) | `8fe9e06a881196a2f6d0a4104a1d46f67d4b9cad` |
+| `voxlingua` | [SpeechBrain VoxLingua107](https://huggingface.co/speechbrain/lang-id-voxlingua107-ecapa) for optional CPU language estimates | `0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9` |
 | `pyannote` | [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1), local gated diarizer | `3533c8cf8e369892e6b79ff1bf80f7b0286a54ee` |
 
 The [Silero](https://github.com/snakers4/silero-vad) model is supplied by the pinned `silero-vad==6.2.0` wheel. Keep the accompanying licenses with any redistribution. The Parrotlet model card links separate Health AI Developer Foundations terms. Review terms for every model before commercial use. The tests establish technical behavior only.
+
+The optional SpeechBrain 1.1.2 detector uses about 85 MB of separate classifier and embedding weights. Its ECAPA architecture follows the [pinned configuration](https://huggingface.co/speechbrain/lang-id-voxlingua107-ecapa/blob/0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9/hyperparams.yaml). Only the two checked state dictionaries and label table are loaded. The application does not execute the repository YAML. Keep it disabled for routine transcription. See [observed limitations](VALIDATION.md).
 
 ## Offline asset layout
 

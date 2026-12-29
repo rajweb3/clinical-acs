@@ -53,7 +53,7 @@ def verify(cfg, key):
         if ".cache" in f.relative_to(folder).parts or not f.is_file():
             continue
         if (
-            f.suffix in {".bin", ".safetensors", ".json", ".yaml", ".pt", ".jinja", ".txt"}
+            f.suffix in {".bin", ".safetensors", ".json", ".yaml", ".pt", ".ckpt", ".jinja", ".txt"}
             and f.relative_to(folder).as_posix() not in spec["files"]
         ):
             raise ValueError(f"Unexpected inference file in model directory for {key}")

@@ -1,6 +1,6 @@
 # ParrotletX | Speech pipeline for Conversation Harness
 
-**Architecture v0.4 • 29 December 2026 • Implementation 0.2.0**
+**Architecture v0.5 • 30 December 2026 • Implementation 0.3.0**
 
 The output is a transcript that a reviewer can play back by speaker turn and, where the audio supports it, by word. Parrotlet supplies the text. Separate components locate the words in the recording and estimate who spoke them. A speaker label identifies a voice within one recording. Doctor and patient roles stay unknown until separately verified.
 
@@ -38,6 +38,8 @@ The branches share a clock. On the T4, schedule GPU work in sequence. Diarizatio
 
 ## 2. ParrotletX package and public API
 
+For repeated recognition, [load_model](ASR_API.md) returns a persistent object with `transcribe` and `detect_language`. The ASR API and isolated workers share the same window planning, decoder and keyed batching. Close the object before using `run_pipeline(..., transcription=result)` to continue with verified audio and frozen text. The high-level interface lives in the `asr` package so it can coexist with separate providers.
+
 The Python package lives in `src/parrotletx/`. The command line calls the same runner as `run_pipeline`. Individual stage functions are also available. The full runner starts one child per stage and keeps a temporary copy of the canonical waveform inside the private run directory.
 
 | Module | Responsibility | Extension point |
@@ -46,6 +48,7 @@ The Python package lives in `src/parrotletx/`. The command line calls the same r
 | `schema.py` | Define sample intervals, chunks, words, turns and provider protocols | Add optional fields while preserving consumers |
 | `audio.py` | Decode local audio once with FFmpeg | Accept a new audio source with the same sample clock |
 | `vads/silero.py` and `vads/windows.py` | Detect speech and merge bounded windows on the original timeline | Swap detectors independently of window planning |
+| `asr/api.py` and `asr/language.py` | Public model loader, lifecycle, timed segments and optional CPU language estimates | Keep detector evidence separate from ASR and alignment |
 | `asr/native.py`, `asr/parrotlet.py`, `batching.py` | Native tensor generation, caller-owned single-model wrapper and ID-preserving scheduling | Add a provider with a declared batch limit |
 | `alignment/router.py`, `alignment/multilingual.py` | Choose a primary vocabulary and retry eligible gaps within validated boundaries | Add a compatible mixed-script provider |
 | `pipeline.py`, `workers.py`, `storage.py` | Stage isolation, private files, keyed checkpoints, per-run lock and measured retries | Extend the stage graph with independent outputs |

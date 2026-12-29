@@ -1,5 +1,6 @@
 """Stages can run in separate processes. Models stay caller-owned."""
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -33,6 +34,7 @@ def _bounds(row):
         ("start_sample", "end_sample", None),
         ("start_seconds", "end_seconds", _seconds),
         ("chunk_start", "chunk_end", _seconds),
+        ("start", "end", _seconds),
     ):
         if start in row or end in row:
             if start not in row or end not in row:
@@ -46,7 +48,8 @@ def _bounds(row):
     return candidates[0]
 
 
-def parse_chunks(data, length):
+def parse_chunks(data, length, *, audio_sha256=None):
+    is_asr = isinstance(data, dict) and data.get("schema") == "parrotletx/asr/1"
     if isinstance(data, dict):
         audio = data.get("audio", {})
         if not isinstance(audio, dict) or any(
@@ -60,7 +63,16 @@ def parse_chunks(data, length):
             and abs(_seconds(data["duration_seconds"]) - length) > RATE // 1000
         ):
             raise ValueError("Transcript duration mismatch")
-        rows = data.get("chunks")
+        if audio_sha256 and audio.get("sha256") and audio["sha256"] != audio_sha256:
+            raise ValueError("Transcript recording fingerprint mismatch")
+        if is_asr:
+            if "chunks" in data or not audio.get("sha256"):
+                raise ValueError("Expected a single ASR segment list and recording fingerprint")
+            rows = data.get("segments")
+            if data.get("status") != ("transcribed" if rows else "no_speech"):
+                raise ValueError("ASR status and segment count disagree")
+        else:
+            rows = data.get("chunks")
     else:
         rows = data
     if not isinstance(rows, list):
@@ -88,10 +100,22 @@ def parse_chunks(data, length):
         seen.add(key)
         last = span.end
         result.append(Chunk(key, span, row["text"]))
+    if is_asr and data.get("text") != " ".join(c.text for c in result):
+        raise ValueError("ASR text and segments differ")
     return result
 
 
 def align(audio, chunks, aligner):
+    """Accept Chunk records, an ASR result or the result's segment list."""
+    if isinstance(chunks, dict):
+        import numpy as np
+
+        canonical = np.ascontiguousarray(audio, dtype="<f4")
+        chunks = parse_chunks(
+            chunks, len(audio), audio_sha256=hashlib.sha256(canonical).hexdigest()
+        )
+    elif isinstance(chunks, list) and chunks and isinstance(chunks[0], dict):
+        chunks = parse_chunks(chunks, len(audio))
     words = []
     last = 0
     for chunk in chunks:

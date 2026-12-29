@@ -16,8 +16,8 @@ This repository is the speech layer of Conversation Harness. Preserve source tex
 From the repository root in a prepared environment, run the commands below. For GPU work, use the separate [runbook](docs/AWS_DEPLOYMENT.md).
 
 ```bash
-ruff check src tests
-ruff format --check src tests
+ruff check src tests examples
+ruff format --check src tests examples
 python -m unittest discover -s tests -v
 bash -n deploy/ec2.sh
 git diff --check

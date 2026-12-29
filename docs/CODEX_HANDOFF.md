@@ -2,6 +2,10 @@
 
 Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local Git repository contains the starter baseline and implementation history. There is no remote configured. Keep private AWS inputs outside the checkout.
 
+## Changes in 0.3.0
+
+Start with the [Python API](ASR_API.md) and `tests/test_asr_api.py`. The new in-process recognizer reuses weights and returns a fingerprinted ASR result. The full runner accepts that result after the recognizer closes. Keep the earlier CLI, low-level functions and session schema compatible. Stage cache keys now use the 0.3.0 package version. Use a fresh run directory when preserving the earlier baseline. The speaker labels and T4 performance of the full checkpoint are still unverified.
+
 ## Suggested first task
 
 > Review the implemented pipeline against AGENTS.md, docs/ARCHITECTURE.md and docs/ACCEPTANCE_CRITERIA.md. Read docs/VALIDATION.md before interpreting the tests. Reproduce the local suite and inspect the stage boundaries, native batch path, clinical review safeguards and deployment commands. Report reproducible defects by severity, file, line and failing test. Keep external deployment and publication out of the review. For a requested fix, add a regression test and show the evidence after the change.

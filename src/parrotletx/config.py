@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+MAX_BATCH_SIZE = 32
+
 
 class _UniqueConfig(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
@@ -72,7 +74,7 @@ class Settings:
         if (
             self.limit_seconds > 30
             or self.target_seconds > self.limit_seconds
-            or self.batch_size > 32
+            or self.batch_size > MAX_BATCH_SIZE
             or self.max_tokens > 2048
         ):
             raise ValueError("Invalid inference limits")

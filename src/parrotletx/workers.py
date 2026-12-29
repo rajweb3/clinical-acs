@@ -15,7 +15,7 @@ from .providers import DEFAULTS
 from .schema import Chunk, Span
 from .storage import read, write
 from .transcribe import align
-from .vads.windows import energy_windows, speech_windows
+from .vads.windows import plan_windows
 
 
 def _execute(stage, cfg, audio, inputs, registry):
@@ -47,13 +47,8 @@ def _execute(stage, cfg, audio, inputs, registry):
         return provider
 
     if stage == "vad":
-        if cfg.vad == "energy":
-            windows = energy_windows(audio) if np.any(audio) else []
-            cuts = [s.end for s in windows[:-1]]
-            regions = None
-        else:
-            regions = load(cfg.vad).detect(audio)
-            windows, cuts = speech_windows(audio, regions, cfg)
+        detector = None if cfg.vad == "energy" else load(cfg.vad)
+        regions, windows, cuts = plan_windows(audio, cfg, detector)
         result = {
             "regions": None if regions is None else [vars(s) for s in regions],
             "windows": [vars(s) for s in windows],

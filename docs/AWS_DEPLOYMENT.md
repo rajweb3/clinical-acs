@@ -22,6 +22,16 @@ bash deploy/ec2.sh doctor
 
 Use an immutable image digest for promoted deployments. The Docker build allowlist includes code, a configuration and dependency lock. It excludes recordings, weights and secrets. Do not move to real recordings if the import check fails.
 
+### Exercise ASR independently
+
+The new `asr` action exercises the public Python API inside the updated image. It needs the original local ASR snapshot and the selected WAV files only. It mounts both recordings read-only, disables networking and loads the model once. It prints aggregate timing, retry and character counts. It does not save transcripts or run language detection, alignment or diarization.
+
+```bash
+bash deploy/ec2.sh asr sambhu1 sambhu2
+```
+
+Use `PX_BATCH_SIZE=2 bash deploy/ec2.sh asr sambhu1 sambhu2` only as a separate experiment after the batch-one baseline. This changes the number of windows per forward pass. The two recordings are always decoded sequentially. Use the full workflow below for text comparison and private session output.
+
 ## 3. Provision separate model assets
 
 Confirm model usage terms, accept the [Community-1 access conditions](https://huggingface.co/pyannote/speaker-diarization-community-1) under an authorized account and use a read-scoped token. On an interactive Bash host the following subshell limits token lifetime. Do not enter the token in chat or put it in an image.

@@ -1,6 +1,21 @@
-# Validation record · 29 December 2026
+# Validation record
 
-## Reproduced locally
+## 0.3.0 · 30 December 2026
+
+The full local run passed 62 tests with no skips on Linux with Python 3.12, PyTorch and torchaudio 2.9.1 CPU builds, Transformers 4.57.3, NumPy 2.2.6 and Silero 6.2.0. A core-only run passed with six optional neural tests skipped. The Linux Python 3.11 binary dependency dry run resolved 127 packages. The Docker shell tests simulate the container command and check arguments and mounts. No Docker runtime or target GPU was available.
+
+The public load and transcribe path was exercised with a locally generated miniature checkpoint, a real feature extractor, encoder, projector, tokenizer and decoder. The test produced identical segments for one- and two-window batches on CPU. The example also handled two successive passes over the same public speech sample with a single miniature model load, Silero and optional language detection enabled. These tests establish API behavior only.
+
+The verified optional acoustic detector classified the model publisher’s Thai sample as `th`. Separate Silero and detector checks on the private recordings produced the following window labels. No fresh ASR or speaker labeling was performed on those recordings in this test.
+
+| Recording | Windows | Hindi | No label | Other predictions |
+|---|---:|---:|---:|---|
+| First | 9 | 4 | 4 | 1 Urdu |
+| Second | 16 | 4 | 9 | 1 Urdu, 1 Tamil, 1 Mongolian |
+
+These labels are inconsistent with the expected Hindi-English conversations. No human language boundaries were supplied. Keep language detection off by default. Never use its output to choose a clinical language, correct source text or constrain the aligner. The baseline timing figures below came from the previous release.
+
+## 0.2.0 · 29 December 2026
 
 - Linux CPU, Python 3.12, PyTorch and torchaudio 2.8.0 CPU builds, Transformers 4.57.3, Silero 6.2.0. This differs from the target GPU image. The full local unit and integration run passed 49 tests with no skips.
 - Tested FFmpeg decoding, synthetic CTC paths against exhaustive search, real tiny transformer networks, tensor batch parity, numerical error rejection, simulated memory pressure, real Silero silence detection, speaker fixtures, worker cleanup, file permissions, retries and checkpoint invalidation.

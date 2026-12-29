@@ -1,10 +1,28 @@
 # ParrotletX
 
-**Offline speech pipeline for Conversation Harness · 0.2.0 · Release candidate**
+**Offline speech pipeline for Conversation Harness · 0.3.0 · Release candidate**
 
 Turn a consultation recording into a reviewable session. Start from audio or replay saved ASR chunks against the original recording. Text is preserved when word timing or speaker identity cannot be resolved. Every session requires clinician review. Clinical notes and speaker roles are outside this package.
 
 **Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. The full production weights together on the target GPU still require validation. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
+
+## Transcribe with one model load
+
+With FFmpeg, the recognition dependencies and your existing Parrotlet checkpoint, run the following Python code. No speaker or alignment weights are needed for this call.
+
+```python
+import parrotletx as px
+
+with px.load_model("~/parrotlet/model") as model:
+    result = model.transcribe("~/parrotlet/sambhu1.wav")
+    second = model.transcribe("~/parrotlet/sambhu2.wav")
+
+print(result["status"], len(result["segments"]))
+```
+
+After building the 0.3.0 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
+
+The full text is in `result["text"]`. Read [the Python API guide](docs/ASR_API.md) for installation, model IDs, batching, optional language detection and passing a result directly into `run_pipeline`. See [the runnable example](examples/reuse_model.py) for timing two recordings without printing transcripts.
 
 ## Start here
 
@@ -47,7 +65,7 @@ parrotletx run ~/parrotlet/sambhu1.wav --config configs/t4.yaml \
 
 Use `--chunks FILE` to skip recognition, `--languages kn en` for a provisioned Kannada and English pair, `--no-diarize` for alignment alone and `--resume` on the same directory for compatible completed stages. `--vad energy` reproduces the historical segmentation control. Use batch size one for the baseline. Run one GPU job at a time.
 
-### Python API
+### Full pipeline in Python
 
 ```python
 from parrotletx import Settings, run_pipeline
