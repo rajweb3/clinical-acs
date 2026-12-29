@@ -1,24 +1,142 @@
+"""CLI for private, offline speech processing."""
+
 import argparse
 import json
+import shutil
+import sys
+from pathlib import Path
+
 from . import load_audio, load_chunks
+from .config import Settings
+from .models import LOCK, fetch, verify
+from .pipeline import run_pipeline, software
 from .schema import RATE
+from .storage import read
+
+
+def parser():
+    app = argparse.ArgumentParser(prog="parrotletx")
+    subs = app.add_subparsers(dest="command", required=True)
+
+    def profile(p):
+        p.add_argument("--config", type=Path)
+        p.add_argument("--models", help="Directory of pinned checkpoints")
+        p.add_argument("--asr-dir", help="Verified existing Parrotlet snapshot")
+
+    p = subs.add_parser("inspect", help="Check audio and optional transcript bounds")
+    p.add_argument("audio")
+    p.add_argument("chunks", nargs="?")
+    p = subs.add_parser("doctor", help="Show local runtime and model footprint")
+    profile(p)
+    for action in ["verify", "fetch"]:
+        p = subs.add_parser(
+            action,
+            help="Verify local model files"
+            if action == "verify"
+            else "Download selected locked assets",
+        )
+        profile(p)
+        p.add_argument("assets", choices=list(LOCK), nargs="+")
+    p = subs.add_parser("run", help="Run or replay one recording")
+    profile(p)
+    p.add_argument("audio")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument(
+        "--chunks", help="Replay the supplied chunk transcript instead of generating new text"
+    )
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--device", choices=["cuda", "cpu"])
+    p.add_argument("--languages", nargs="+", choices=["hi", "kn", "en"])
+    p.add_argument("--batch-size", type=int)
+    p.add_argument("--num-speakers", type=int)
+    p.add_argument("--vad", choices=["energy", "silero"])
+    p.add_argument("--no-align", action="store_const", const="none", dest="alignment")
+    p.add_argument("--no-diarize", action="store_const", const="none", dest="diarization")
+    p = subs.add_parser("evaluate", help="Score a session against human reference JSON")
+    p.add_argument("session")
+    p.add_argument("reference")
+    p = subs.add_parser("compare", help="Compare paired sessions on the same recording")
+    p.add_argument("first")
+    p.add_argument("second")
+    return app
+
+
+def execute(args):
+    if args.command == "inspect":
+        audio = load_audio(args.audio)
+        chunks = load_chunks(args.chunks, len(audio)) if args.chunks else []
+        return {
+            "audio_seconds": len(audio) / RATE,
+            "chunks": len(chunks),
+            "covered_seconds": sum(c.span.end - c.span.start for c in chunks) / RATE,
+            "markers": sum(c.text.count("<is>") for c in chunks),
+            "over_30s": sum(c.span.end - c.span.start > 30 * RATE for c in chunks),
+            "check": "bounds_only",
+        }
+    if args.command == "compare":
+        from .evaluation import compare
+
+        return compare(read(args.first), read(args.second))
+    if args.command == "evaluate":
+        from .evaluation import evaluate
+
+        return evaluate(read(args.session), read(args.reference))
+    cfg = Settings.load(
+        args.config, **{k: v for k, v in vars(args).items() if k in Settings.__dataclass_fields__}
+    )
+    if args.command == "doctor":
+        report = {
+            "versions": software(),
+            "ffmpeg": bool(shutil.which("ffmpeg")),
+            "model_bytes": {
+                k: sum(x["size"] for x in m["files"].values()) for k, m in LOCK.items()
+            },
+            "free_bytes": shutil.disk_usage(Path.cwd()).free,
+            "gpu": None,
+        }
+        if report["versions"]["torch"]:
+            import torch
+
+            if torch.cuda.is_available():
+                report.update(
+                    gpu=torch.cuda.get_device_name(), free_vram_bytes=torch.cuda.mem_get_info()[0]
+                )
+        return report
+    if args.command == "fetch":
+        fetch(cfg, args.assets)
+        return {"verified": args.assets}
+    if args.command == "verify":
+        for k in args.assets:
+            verify(cfg, k)
+        return {"verified": args.assets}
+    session = run_pipeline(args.audio, args.out, cfg, chunks_path=args.chunks, resume=args.resume)
+    return {"status": session["status"], "session_id": session["session_id"], **session["summary"]}
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check recording and chunk compatibility locally")
-    parser.add_argument("audio")
-    parser.add_argument("chunks")
-    args = parser.parse_args()
-    audio = load_audio(args.audio)
-    chunks = load_chunks(args.chunks, len(audio))
-    print(json.dumps({
-        "audio_seconds": len(audio)/RATE,
-        "chunks": len(chunks),
-        "covered_seconds": sum(c.span.end-c.span.start for c in chunks)/RATE,
-        "markers": sum(c.text.count("<is>") for c in chunks),
-        "over_30s": [c.id for c in chunks if c.span.end-c.span.start > 30*RATE],
-        "check": "bounds_only",
-    }, indent=2))
+    argv = sys.argv[1:]
+    if (
+        len(argv) == 2
+        and argv[0] not in ("doctor", "inspect", "run", "verify", "fetch", "evaluate", "compare")
+        and not argv[0].startswith("-")
+    ):
+        argv.insert(0, "inspect")
+    args = parser().parse_args(argv)
+    try:
+        print(json.dumps(execute(args), ensure_ascii=False, allow_nan=False, indent=2))
+    except Exception as exc:
+        # Avoid printing library exceptions with paths, private text or tokens.
+        if type(exc) in (RuntimeError, ValueError) and exc.__traceback__:
+            import traceback
+
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            if "parrotletx" in frame.filename:
+                print(str(exc), file=sys.stderr)
+        print(
+            f"{args.command} failed ({type(exc).__name__}). Check input, models, profile and run directory.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

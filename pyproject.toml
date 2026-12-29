@@ -4,13 +4,36 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "parrotletx"
-version = "0.1.0"
+version = "0.2.0"
 description = "Modular speech processing primitives for Conversation Harness"
 license-files = ["LICENSE-BSD-2-Clause.txt", "NOTICE.txt"]
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24"]
+dependencies = ["numpy>=1.24,<3", "PyYAML>=6.0.2,<7"]
+
+[project.optional-dependencies]
+fetch = ["huggingface-hub==0.36.0"]
+speech = [
+  "torch==2.9.1", "torchaudio==2.9.1", "torchcodec==0.9.0",
+  "transformers==4.57.3", "huggingface-hub==0.36.0",
+  "silero-vad==6.2.0", "pyannote.audio==4.0.4",
+  "numpy==2.2.6", "librosa==0.11.0", "soundfile==0.13.1",
+  "sentencepiece==0.2.1", "protobuf>=5,<7", "pillow>=11",
+  "scipy>=1.14,<2"
+]
+test = ["ruff", "pytest"]
+
+[tool.setuptools.package-data]
+parrotletx = ["models.lock.json"]
 [project.scripts]
 parrotletx = "parrotletx.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+[tool.ruff.lint]
+select = ["E4","E7","E9","F","I"]
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]

@@ -1,6 +1,8 @@
 """Speaker evidence on word intervals. See NOTICE.txt."""
-from collections import defaultdict
+
 from bisect import bisect_left
+from collections import defaultdict
+
 from .schema import Attribution
 
 
@@ -16,7 +18,7 @@ class IntervalIndex:
 
     def query(self, span):
         hits = []
-        i = bisect_left(self.starts, span.end)-1
+        i = bisect_left(self.starts, span.end) - 1
         while i >= 0 and self.max_ends[i] > span.start:
             turn = self.turns[i]
             start = max(turn.span.start, span.start)
@@ -31,7 +33,7 @@ def _coverage(hits):
     total = defaultdict(int)
     last = defaultdict(int)
     for start, end, speaker in hits:
-        total[speaker] += max(0, end-max(start, last[speaker]))
+        total[speaker] += max(0, end - max(start, last[speaker]))
         last[speaker] = max(end, last[speaker])
     return sorted(((v, k) for k, v in total.items()), reverse=True)
 
@@ -58,20 +60,28 @@ def assign_word_speakers(words, timeline, *, min_coverage=0.6, min_margin=0.2):
         hits = full.query(word.span)
         overlap = _overlap(hits)
         ranked = _coverage(primary.query(word.span))
-        length = word.span.end-word.span.start
+        length = word.span.end - word.span.start
         first, speaker = ranked[0] if ranked else (0, None)
         second = ranked[1][0] if len(ranked) > 1 else 0
-        coverage = first/length
+        coverage = first / length
         if overlap:
             reason = "overlap"
         elif not ranked:
             reason = "no_turn"
         elif coverage < min_coverage:
             reason = "low_coverage"
-        elif first == second or (first-second)/length < min_margin:
+        elif first == second or (first - second) / length < min_margin:
             reason = "ambiguous"
         else:
             reason = "assigned"
-        results.append(Attribution(word, speaker if reason == "assigned" else None,
-                                   reason, overlap, coverage))
+        results.append(
+            Attribution(
+                word,
+                speaker if reason == "assigned" else None,
+                reason,
+                overlap,
+                coverage,
+                margin=(first - second) / length,
+            )
+        )
     return results

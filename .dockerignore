@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!pyproject.toml
+!NOTICE.txt
+!LICENSE-BSD-2-Clause.txt
+!src/
+!src/parrotletx/
+!src/parrotletx/**/*.py
+!src/parrotletx/*.py
+!src/parrotletx/models.lock.json
+!deploy/
+!deploy/runtime.lock
+!configs/
+!configs/t4.yaml
+**/__pycache__/
+**/*.egg-info/

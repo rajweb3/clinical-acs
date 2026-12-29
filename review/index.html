@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>ParrotletX · Recording review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f5;color:#152d35;font:16px/1.6 system-ui,sans-serif}
+main,header>div{max-width:1030px;margin:auto;padding:20px 5%}
+header{background:#15343a;color:white}header>div{display:flex;justify-content:space-between;align-items:center}
+strong{font-size:19px}h1{font-size:clamp(25px,4vw,34px);letter-spacing:-1px;margin:12px 0}
+small,.meta{font-size:13px;font-weight:550;letter-spacing:.02em}
+.files{display:flex;gap:18px;flex-wrap:wrap;margin:16px 0}
+.files label{flex:1;background:white;border:1px solid #cedbd9;padding:16px;border-radius:12px;min-width:225px}
+input[type=file]{display:block;margin-top:6px;max-width:100%}
+input::file-selector-button,.seek{background:#166457;color:white;padding:8px 13px;margin-right:6px;border:0;border-radius:8px;cursor:pointer}
+section{margin:16px 0;background:white;border:1px solid #dce2e0;padding:20px;border-radius:12px}
+section p{margin:9px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.player{position:sticky;top:0;background:#f6f7f5;z-index:2;padding:8px 0;border-bottom:1px solid #d5dddb}
+audio{width:100%;height:42px}
+#counts{font-variant-numeric:tabular-nums;color:#31535b;margin-bottom:12px}
+#message{color:#804008;min-height:1.6em}
+button{font:inherit;color:inherit;cursor:pointer}
+.word{font-size:18px;background:none;border:0;padding:0 1px;line-height:1.95;border-radius:3px}
+.word.timed{color:#075d54;border-bottom:2px solid #65bbb0}
+.word.unknown{background:#fff3dc}
+.word.active,.word:hover{background:#163e44;color:white}
+.speaker{display:inline-block;color:#46636b;font-size:12px;margin:0 5px 0 0;font-weight:650}
+.summary{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+summary{cursor:pointer;font-size:14px}details{margin-top:12px}pre{white-space:pre-wrap;word-break:break-word;font:inherit}
+</style>
+<header><div><strong>ParrotletX</strong><small>Private review · Offline</small></div></header>
+<main>
+<h1>Recording review</h1>
+<p>Choose a session and its original recording. Both files stay on this device. A speaker label identifies a voice within this session only.</p>
+<div class="files">
+<label>1. Session JSON<input type="file" id="session" accept=".json"></label>
+<label>2. Original audio<input type="file" id="recording" accept="audio/*,.mpeg"></label>
+</div>
+<div id="counts"></div>
+<div class="player">
+<audio controls id="player" preload="metadata"></audio>
+<div id="message" role="status">Select session.json to start.</div>
+<small>Underlined words play with context. Amber words replay the full chunk. All results require clinician review.</small>
+</div>
+<div id="content"></div>
+</main>
+<script>
+"use strict";
+const byId=id=>document.getElementById(id);
+const audio=byId("player"),content=byId("content"),statusLine=byId("message");
+let version=0,url=null,stopAt=Infinity,active=null;
+function el(tag,text,cls){
+  const node=document.createElement(tag);
+  node.textContent=text;
+  if(cls)node.className=cls;
+  return node;
+}
+function stamp(s){return Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0")}
+function seek(range,pad,reason,button){
+  if(!url){statusLine.textContent="Choose the matching audio to enable playback.";return}
+  if(active) active.classList.remove("active");
+  active=button;
+  active.classList.add("active");
+  audio.currentTime=Math.max(0,range.start_seconds-pad);
+  stopAt=range.end_seconds+pad;
+  statusLine.textContent=reason;
+  audio.play().catch(()=>{statusLine.textContent="Playback failed. Check browser audio support."});
+}
+audio.ontimeupdate=()=>{if(audio.currentTime>=stopAt){audio.pause();stopAt=Infinity}};
+audio.onerror=()=>{if(url) statusLine.textContent="The browser cannot decode this audio format."};
+function render(data){
+  if(data.schema!=="conversation-harness/0.2")throw Error();
+  const info=data.summary;
+  byId("counts").textContent=stamp(data.duration_seconds)+" duration  ·  "+info.timed+" / "+info.words+" timed  ·  "+info.assigned+" speaker assignments  ·  "+info.speakers+" voices";
+  const words=new Map();
+  for(const w of data.words){
+    if(!words.has(w.chunk_id))words.set(w.chunk_id,[]);
+    words.get(w.chunk_id).push(w);
+  }
+  const flags=el("details","");
+  flags.append(el("summary","Review flags ("+data.review_flags.length+")"));
+  for(const flag of data.review_flags)flags.append(el("div",[flag.word_id||flag.chunk_id,flag.issue].filter(Boolean).join(" · "),"meta"));
+  content.append(flags);
+  for(const c of data.chunks){
+    const block=el("section",""),head=el("div","","summary");
+    const jump=el("button","▶  "+stamp(c.start_seconds)+" – "+stamp(c.end_seconds),"seek meta");
+    jump.onclick=()=>seek(c,0,"Playing "+c.chunk_id,jump);
+    head.append(jump,el("span",c.chunk_id,"meta"));
+    block.append(head);
+    const line=el("p","");
+    let last;
+    for(const w of words.get(c.chunk_id)||[]){
+      if(last!==w.speaker_id){
+        if(last!==undefined)line.append(document.createElement("br"));
+        line.append(el("span",w.speaker_id||"Unassigned","speaker"));
+        last=w.speaker_id;
+      }
+      const timed=w.start_seconds!==null;
+      const button=el("button",w.text,"word "+(timed?"timed":"unknown"));
+      button.title=[w.alignment_status,w.speaker_reason,timed?w.start_seconds.toFixed(2)+" s":"chunk playback"].join(" · ");
+      button.onclick=()=>seek(timed?w:c,timed?0.35:0,button.title,button);
+      line.append(button," ");
+    }
+    const raw=el("details","");
+    raw.append(el("summary","Original text"),el("pre",c.text));
+    block.append(line,raw);
+    content.append(block);
+  }
+}
+async function refresh(){
+  const current=++version;
+  audio.pause();audio.removeAttribute("src");audio.load();stopAt=Infinity;
+  if(url)URL.revokeObjectURL(url);url=null;
+  content.replaceChildren();byId("counts").textContent="";
+  const session=byId("session").files[0],file=byId("recording").files[0];
+  if(!session){statusLine.textContent="Choose session.json first.";return}
+  try{
+    const data=JSON.parse(await session.text());
+    if(current!==version)return;
+    render(data);
+    if(!file){statusLine.textContent="Transcript loaded. Select the original audio for playback.";return}
+    statusLine.textContent="Checking recording identity…";
+    const bytes=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+    if(current!==version)return;
+    const fingerprint=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
+    if(data.audio.file_sha256!==fingerprint){
+      statusLine.textContent="Recording mismatch or missing file fingerprint. Playback disabled.";return;
+    }
+    url=URL.createObjectURL(file);audio.src=url;
+    statusLine.textContent="Recording verified. Choose a word or chunk.";
+  }catch(e){if(current===version)statusLine.textContent="Could not verify these files. Use a valid 0.2 session and a browser with local Web Crypto support."}
+}
+byId("session").onchange=refresh;byId("recording").onchange=refresh;
+</script>
+</html>

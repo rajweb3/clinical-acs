@@ -1,4 +1,5 @@
 """Half-open sample intervals on the original 16 kHz timeline."""
+
 from dataclasses import dataclass
 from typing import Protocol, Sequence
 
@@ -11,7 +12,11 @@ class Span:
     end: int
 
     def __post_init__(self):
-        if type(self.start) is not int or type(self.end) is not int or not 0 <= self.start < self.end:
+        if (
+            type(self.start) is not int
+            or type(self.end) is not int
+            or not 0 <= self.start < self.end
+        ):
             raise ValueError("Expected a positive interval in integer samples")
 
 
@@ -28,8 +33,12 @@ class Word:
     text: str
     span: Span | None
     status: str = "aligned"
+    score: float | None = None
+    model: str | None = None
 
     def __post_init__(self):
+        if self.score is not None and not 0 <= self.score <= 1:
+            raise ValueError("Invalid alignment confidence")
         if (self.span is not None) != (self.status == "aligned"):
             raise ValueError("Timing and alignment status disagree")
 
@@ -58,6 +67,7 @@ class Attribution:
     overlap: bool | None
     coverage: float
     role: str = "unknown"
+    margin: float = 0.0
 
 
 class VAD(Protocol):
@@ -66,6 +76,7 @@ class VAD(Protocol):
 
 class ASR(Protocol):
     max_batch_size: int
+
     def transcribe_batch(self, clips: dict[str, object]) -> dict[str, str]: ...
 
 

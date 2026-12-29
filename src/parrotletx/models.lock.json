@@ -1,0 +1,232 @@
+{
+  "parrotlet": {
+    "id": "ekacare/parrotlet-a-2.5-pro",
+    "revision": "520dad753507b5480cccb3d5f6709c05fc5b2485",
+    "files": {
+      "config.json": {
+        "size": 6186,
+        "git_blob": "074c7dd0b90c2b601a22357dab24ff24ed952040"
+      },
+      "decoder/chat_template.jinja": {
+        "size": 1532,
+        "git_blob": "1117055ab8e8c90e1b200be00cddb78943616d9e"
+      },
+      "decoder/config.json": {
+        "size": 2727,
+        "git_blob": "0d6d864585b40bbba6b3d8410910b3c2792a7ad6"
+      },
+      "decoder/generation_config.json": {
+        "size": 158,
+        "git_blob": "77644300eb5e33d4e1872f464109600bc0b89ffd"
+      },
+      "decoder/model-00001-of-00004.safetensors": {
+        "size": 2454853248,
+        "sha256": "04051dde812dd5a6927d85c1de1416b82fc9795f9f078985eeef68c89606cf4b"
+      },
+      "decoder/model-00002-of-00004.safetensors": {
+        "size": 2453969464,
+        "sha256": "95f410ae2868f4b564739e88b2518f3b8d88c2edf5b7b8686e2728476f025c1c"
+      },
+      "decoder/model-00003-of-00004.safetensors": {
+        "size": 2453969584,
+        "sha256": "d5e9a0612904c20aaff3977f3b0b1baa22842c9850459eb27909b5beb225c59e"
+      },
+      "decoder/model-00004-of-00004.safetensors": {
+        "size": 1237485400,
+        "sha256": "8595ee0a84e27e7d34bc9dc488fe95c7406b5c25ed41540c8460b65d5959fac8"
+      },
+      "decoder/model.safetensors.index.json": {
+        "size": 90593,
+        "git_blob": "b029c619d744467930625d85fcdb1c5017c8239c"
+      },
+      "decoder/preprocessor_config.json": {
+        "size": 570,
+        "git_blob": "b1e00fc184f61b698181821169c6374cd5813e5c"
+      },
+      "decoder/processor_config.json": {
+        "size": 70,
+        "git_blob": "453c7966d4b5d0b4a317c585989f64c58c2a6bf0"
+      },
+      "decoder/special_tokens_map.json": {
+        "size": 662,
+        "git_blob": "1a6193244714d3d78be48666cb02cdbfac62ad86"
+      },
+      "decoder/tokenizer.json": {
+        "size": 33385132,
+        "sha256": "b2b0e6a9cfe8541b0cf6b7c39acba652c96c6d816fc6568f82c664a8f750636e"
+      },
+      "decoder/tokenizer_config.json": {
+        "size": 1155925,
+        "git_blob": "d0ed55b62e7654c908e4fbfdb310821dcd017eb6"
+      },
+      "encoder/added_tokens.json": {
+        "size": 34648,
+        "git_blob": "1b33526d33aaa60d79f78ae8651dae50b730185a"
+      },
+      "encoder/config.json": {
+        "size": 1273,
+        "git_blob": "164d4f20bb8f4561de57695ed9abf4e60d3a538b"
+      },
+      "encoder/merges.txt": {
+        "size": 493869,
+        "git_blob": "6038932a2a1f09a66991b1c2adae0d14066fa29e"
+      },
+      "encoder/model.safetensors": {
+        "size": 1273988176,
+        "sha256": "c33870544b38bb32550137735480ca28b5cd5af7db586bc14bb7eb7e0334b707"
+      },
+      "encoder/normalizer.json": {
+        "size": 52666,
+        "git_blob": "dd6ae819ad738ac1a546e9f9282ef325c33b9ea0"
+      },
+      "encoder/preprocessor_config.json": {
+        "size": 357,
+        "git_blob": "3f567c1115178e9fd2e1ef818dca934e22ca0c85"
+      },
+      "encoder/special_tokens_map.json": {
+        "size": 2186,
+        "git_blob": "312bc106291bb51bf2cc1648df070bef963a0639"
+      },
+      "encoder/tokenizer_config.json": {
+        "size": 282894,
+        "git_blob": "ee6bf7bf0ffc2b11355b0fffde5829a648beada1"
+      },
+      "encoder/vocab.json": {
+        "size": 1036558,
+        "git_blob": "0f3456460629e21d559c6daa23ab6ce3644e8271"
+      },
+      "projector/config.json": {
+        "size": 469,
+        "git_blob": "c9c29ceeacff96fdcebed5787cf1edeb63c6fd2f"
+      },
+      "projector/pytorch_model.bin": {
+        "size": 41958809,
+        "sha256": "cbf17931ebe657af24b5bd4a37e28d9309679c167ee30e3d37f7a56109a496ae"
+      },
+      "modelling_speech-llm.py": {
+        "size": 9399,
+        "sha256": "9d4b5d3fb55905b86a18294839313a20eb88cc3d8f62da1c9adf10486867acad"
+      }
+    }
+  },
+  "hi": {
+    "id": "theainerd/Wav2Vec2-large-xlsr-hindi",
+    "revision": "3020b7d543a987afd986f1a5a241d47c588fe865",
+    "files": {
+      "config.json": {
+        "size": 1563,
+        "git_blob": "3186ea56ed88cee9706213844787fae279e92468"
+      },
+      "model.safetensors": {
+        "size": 1262069832,
+        "sha256": "c9469047fff51aa63e2ac40bdcef19ad5a5ab62fdfa04d14c05840e7398d1532"
+      },
+      "preprocessor_config.json": {
+        "size": 158,
+        "git_blob": "0886a48276922a77013d8aa4681192138ae90d90"
+      },
+      "special_tokens_map.json": {
+        "size": 85,
+        "git_blob": "9abf71998c3e0de2f13c0fd73ed81477c9dae118"
+      },
+      "tokenizer_config.json": {
+        "size": 138,
+        "git_blob": "a2a8340e0a162e4e223867107d9db359f5697c1d"
+      },
+      "vocab.json": {
+        "size": 696,
+        "git_blob": "e66daab6002fc840d3954bccb535f28906b05350"
+      }
+    }
+  },
+  "en": {
+    "id": "facebook/wav2vec2-base-960h",
+    "revision": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156",
+    "files": {
+      "config.json": {
+        "size": 1596,
+        "git_blob": "8ca9cc7496e145e37d09cec17d0c3bf9b8523c8e"
+      },
+      "feature_extractor_config.json": {
+        "size": 158,
+        "git_blob": "52fdd74dc06f40033506e402269fbde5e7adc21d"
+      },
+      "model.safetensors": {
+        "size": 377607901,
+        "sha256": "8aa76ab2243c81747a1f832954586bc566090c83a0ac167df6f31f0fa917d74a"
+      },
+      "preprocessor_config.json": {
+        "size": 159,
+        "git_blob": "3f24dc078fcba55ee1d417a413847ead40c093a3"
+      },
+      "special_tokens_map.json": {
+        "size": 85,
+        "git_blob": "25bc39604f72700b3b8e10bd69bb2f227157edd1"
+      },
+      "tokenizer_config.json": {
+        "size": 163,
+        "git_blob": "978a15a96dbb2d23e2afbc70137cae6c5ce38c8d"
+      },
+      "vocab.json": {
+        "size": 291,
+        "git_blob": "88181b954aa14df68be9b444b3c36585f3078c0a"
+      }
+    }
+  },
+  "kn": {
+    "id": "amoghsgopadi/wav2vec2-large-xlsr-kn",
+    "revision": "8fe9e06a881196a2f6d0a4104a1d46f67d4b9cad",
+    "files": {
+      "config.json": {
+        "size": 1565,
+        "git_blob": "1e2d531172f27e4b051b5b62df51e57ee34965b3"
+      },
+      "preprocessor_config.json": {
+        "size": 158,
+        "git_blob": "0886a48276922a77013d8aa4681192138ae90d90"
+      },
+      "pytorch_model.bin": {
+        "size": 1262347927,
+        "sha256": "56255e6468e3ae12ca97a0573c5170a70b9e73cc96699ba5e9da4cd480b59557"
+      },
+      "special_tokens_map.json": {
+        "size": 85,
+        "git_blob": "9abf71998c3e0de2f13c0fd73ed81477c9dae118"
+      },
+      "tokenizer_config.json": {
+        "size": 138,
+        "git_blob": "a2a8340e0a162e4e223867107d9db359f5697c1d"
+      },
+      "vocab.json": {
+        "size": 1058,
+        "git_blob": "e7965e7933c940e077ff746998c0c41bfeedbbfc"
+      }
+    }
+  },
+  "pyannote": {
+    "id": "pyannote/speaker-diarization-community-1",
+    "revision": "3533c8cf8e369892e6b79ff1bf80f7b0286a54ee",
+    "files": {
+      "config.yaml": {
+        "size": 444,
+        "git_blob": "4022db43960736338378fdb6b5a85cfdae198910"
+      },
+      "embedding/pytorch_model.bin": {
+        "size": 26646242,
+        "sha256": "6f10ff60898a1d185fa22e1d11e0bfa8a92efec811f11bca48cb8cafebefd929"
+      },
+      "plda/plda.npz": {
+        "size": 133852,
+        "sha256": "9b77bcd840692710dd3496f62ecfeed8d8e5f002fd991b785079b244eab7d255"
+      },
+      "plda/xvec_transform.npz": {
+        "size": 134376,
+        "sha256": "325f1ce8e48f7e55e9c8aa47e05d2766b7c48c4b25b8de8dd751e7a4cc5fbe8f"
+      },
+      "segmentation/pytorch_model.bin": {
+        "size": 5906507,
+        "sha256": "7ad24338d844fb95985486eb1a464e32d229f6d7a03c9abe60f978bacf3f816e"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# Paths are relative to this file, unless overridden on the CLI.
+models: ../models
+device: cuda
+languages: [hi, en]
+batch_size: 1
+max_tokens: 256
+precision: bfloat16
+vad: silero
+asr: parrotlet
+alignment: wav2vec2
+diarization: pyannote
+num_speakers: null
+target_seconds: 25
+limit_seconds: 28
+padding_ms: 200
+merge_gap_ms: 1000
+turn_gap_ms: 1000
+# Starting points for evaluation, not clinically calibrated.
+min_token_score: 0.10
+min_coverage: 0.60
+min_margin: 0.20
+worker_timeout: 1800
