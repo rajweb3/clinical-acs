@@ -1,50 +1,78 @@
-# ParrotletX | Python starter
+# ParrotletX
 
-This is a modular library for offline experiments. The command line validates a WAV and its existing chunk JSON. Inference uses the Python API with locally supplied models. The project contains no weights, credentials, recordings or installer for GPU libraries.
+**Offline speech pipeline for Conversation Harness · 0.2.0 · Release candidate**
 
-## Local checks
+Turn a consultation recording into a reviewable session. Start from audio or replay saved ASR chunks against the original recording. Text is preserved when word timing or speaker identity cannot be resolved. Every session requires clinician review. Clinical notes and speaker roles are outside this package.
 
-Use Python 3.10 or later, NumPy and the FFmpeg executable. From this directory in a compatible environment, run the following commands.
+**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. The full production weights together on the target GPU still require validation. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
+
+## Start here
+
+1. Open the extracted repository root in Codex Desktop. Review [AGENTS.md](AGENTS.md) and [the handoff](docs/CODEX_HANDOFF.md).
+2. Run the CPU suite below on Linux or macOS. Python 3.11 is the deployment target. Use a virtual environment and install FFmpeg first.
+3. For the EC2 pilot follow [AWS deployment](docs/AWS_DEPLOYMENT.md). Start with the two frozen transcripts. Keep the existing server installation intact.
 
 ```bash
-export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
-python3 -m unittest discover -s tests -v
-python3 -m parrotletx ~/parrotlet/sambhu1.wav ~/parrotlet/sambhu1.json
-python3 -m parrotletx ~/parrotlet/sambhu2.wav ~/parrotlet/sambhu2.json
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[test]' scipy
+python -m unittest discover -s tests -v
+parrotletx doctor
 ```
 
-The last two commands read files without changing them. They print timing coverage, marker counts and oversize IDs. A successful check only confirms that the chunks fit the waveform. Confirm source identity separately.
+Core tests skip optional model libraries when unavailable. The [model-enabled tests](docs/TESTING.md) include actual neural-network inference on small tensors. The checked-in [runtime lock](deploy/runtime.lock) is for a Linux x86-64 GPU image. Do not install that lock on a Mac.
 
-## Add model providers
+### Replay with only the core package
 
-Pass locally provisioned models from the caller. The core has no automatic model download or model loader. The example functions below show where the stages connect.
+Use a private local WAV and matching ASR chunk JSON. These commands exercise session construction and review without loading large models. They deliberately leave word time and speaker labels empty.
+
+```bash
+parrotletx inspect ~/parrotlet/sambhu1.wav ~/parrotlet/sambhu1.json
+parrotletx run ~/parrotlet/sambhu1.wav --chunks ~/parrotlet/sambhu1.json \
+  --device cpu --no-align --no-diarize --out runs/replay-local
+```
+
+Open [review/index.html](review/index.html) in a local browser. Choose the generated `session.json` and the original audio. The browser checks file identity before playback. Timed words play with 350 ms of context. Untimed words play the source chunk. The viewer reads files locally and makes no service calls.
+
+### Full inference with provisioned models
+
+In the model environment, verify the locked snapshots first. See [model specifications](docs/MODEL_SPECIFICATIONS.md) for the asset layout. Place options with multiple values after the input file.
+
+```bash
+parrotletx verify --models ./models --asr-dir ~/parrotlet/model parrotlet hi en pyannote
+parrotletx run ~/parrotlet/sambhu1.wav --config configs/t4.yaml \
+  --asr-dir ~/parrotlet/model --out runs/first
+```
+
+Use `--chunks FILE` to skip recognition, `--languages kn en` for a provisioned Kannada and English pair, `--no-diarize` for alignment alone and `--resume` on the same directory for compatible completed stages. `--vad energy` reproduces the historical segmentation control. Use batch size one for the baseline. Run one GPU job at a time.
+
+### Python API
 
 ```python
-import parrotletx as px
+from parrotletx import Settings, run_pipeline
 
-def transcribe_new(audio, silero, get_speech_timestamps, loaded_asr):
-    vad = px.SileroVAD(silero, get_speech_timestamps)
-    return px.transcribe(audio, vad, px.ParrotletASR(loaded_asr), batch_size=1)
-
-def time_existing(audio, chunks, processor, acoustic_model, calibrated_floor):
-    provider = px.Wav2Vec2Aligner(processor, acoustic_model, min_score=calibrated_floor)
-    return px.align(audio, chunks, px.AlignmentRouter([provider]))
-
-def identify_speakers(audio, community_pipeline):
-    return px.PyannoteDiarizer(community_pipeline).diarize(audio)
-
-def join(words, timeline):
-    assigned = px.assign_word_speakers(words, timeline)
-    return px.group_turns(assigned)
+if __name__ == "__main__":
+    cfg = Settings.load("configs/t4.yaml", asr_dir="~/parrotlet/model")
+    result = run_pipeline("recording.wav", "runs/new", cfg)
+    print(result["summary"])
 ```
 
-To skip ASR, call `px.load_audio(wav_path)` then `px.load_chunks(json_path, len(audio))`. Supply the returned chunks to the timing stage. An aligner receives a window and its original bounds. Its word times must be absolute sample indices. Attach speaker labels from full-recording diarization only after alignment. Preserve the original chunk text for display. The caller owns model lifetimes and serialization. On a single GPU, release the previous model before loading the next one.
+The main guard is required for spawned workers. The package also exposes individual stages for callers that already manage model instances. [Architecture](docs/ARCHITECTURE.md) describes the contracts. [Tests](tests/test_pipeline.py) show how to inject an alternative provider.
 
-## Limits of the starter
+## Output contract
 
-- The wrapper expects a preloaded model with a working single-waveform transcribe method. A custom loader can implement the ASR protocol if its decoder needs separate preprocessing or precision controls.
-- Real batched execution requires an adapter that implements it. The bundled Parrotlet wrapper accepts one waveform. The batch scheduler checks capability and preserves IDs.
-- For wav2vec2 use a matching local character CTC processor and model with a valid blank token. The router checks vocabulary in caller-selected order. It does not infer language, transliterate, expand digits or splice mixed-language alignments. Unsupported windows retain every raw word without word times. Marker tokens are flagged. The CTC path uses the model stride as an approximate frame clock. Calibrate offsets and score thresholds with labeled speech.
-- The pyannote adapter expects the Community-1 output interface. Overlapping voices and weak evidence remain unlabeled. Neither a voice identity nor a clinician role is inferred.
-- The supplied CPU tests use synthetic waveforms, scores, regions and provider doubles. Real weights, GPU inference, transcript accuracy and speaker accuracy require separate validation. Clinical use requires review.
-- Configuration loading, a persistent stage runner and clinical record export remain design targets. See the accompanying architecture document for the roadmap.
+| File | How to use it |
+|---|---|
+| `state.json` | Consume a session only after status is `complete`. The session digest is computed over canonical JSON. |
+| `session.json` | Versioned transcript, words, turns, speaker evidence, review flags and model provenance |
+| `transcript.txt` | UTF-8 chunk text, joined with a single space and followed by one newline |
+| `benchmark.json` | Counts, timing, checkpoint reuse, retries and GPU peaks when available |
+| `run.json` and stage JSON | Private restart data. Treat these files as sensitive. |
+
+Use one private directory per recording and experiment. Concurrent writes to the same directory are rejected. A failed job can be retried with `--resume`. A cached stage is excluded from fresh speed claims. Never publish a run directory.
+
+## Engineering guide
+
+[Project history](docs/PROJECT_CONTEXT.md) · [Design](docs/ARCHITECTURE.md) · [Source review](docs/REFERENCE_REVIEW.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md) · [Model specifications](docs/MODEL_SPECIFICATIONS.md) · [Testing](docs/TESTING.md) · [Acceptance criteria](docs/ACCEPTANCE_CRITERIA.md) · [Security](SECURITY.md)
+
+See [NOTICE.txt](NOTICE.txt) and [the applicable third-party license](LICENSE-BSD-2-Clause.txt). Model assets have separate terms. This repository contains no model weights, consultation audio or transcript files.

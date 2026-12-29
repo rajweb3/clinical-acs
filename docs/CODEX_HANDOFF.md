@@ -1,0 +1,13 @@
+# Codex Desktop handoff
+
+Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local Git repository contains the starter baseline and implementation history. There is no remote configured. Keep private AWS inputs outside the checkout.
+
+## Suggested first task
+
+> Review the implemented pipeline against AGENTS.md, docs/ARCHITECTURE.md and docs/ACCEPTANCE_CRITERIA.md. Read docs/VALIDATION.md before interpreting the tests. Reproduce the local suite and inspect the stage boundaries, native batch path, clinical review safeguards and deployment commands. Report reproducible defects by severity, file, line and failing test. Keep external deployment and publication out of the review. For a requested fix, add a regression test and show the evidence after the change.
+
+## Context to carry forward
+
+The product owner wants the entire codebase maintained here. The main risk is useful timing coverage on Hindi-English and Kannada-English conversations. Start by building human timing references before tuning the model. Keep frozen transcript replay available so changes to diarization and alignment can be evaluated independently of speech recognition.
+
+The target machine and working precision settings are described in [project context](PROJECT_CONTEXT.md). The next integration task is the [T4 pilot](AWS_DEPLOYMENT.md). No credentials, recordings, model files or cloud connection are transferred with this repository. The prior chat is unnecessary for the technical handoff.

@@ -1,0 +1,77 @@
+# AWS pilot runbook
+
+Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The new container has not been tested on the T4.
+
+## 1. Verify resources first
+
+```bash
+bash deploy/ec2.sh preflight
+df -h "$HOME" /
+ls -lh ~/parrotlet/{sambhu1,sambhu2}.{wav,json}
+ls -ld ~/parrotlet/model/{encoder,projector,decoder}
+```
+
+Verify free VRAM and host memory and check the filesystem used by Docker. A historical reading of 5.9 GiB free at root is insufficient headroom for the planned image build. Recheck current storage, allocate space for image layers, build cache and outputs, and allow for a second image during upgrades. The default Hindi, English and speaker assets need about 1.67 GB of model files beyond the existing ASR checkpoint. Kannada adds about 1.26 GB. These numbers exclude Docker, temporary files and the free-space reserve. Do not prune unrelated resources.
+
+## 2. Build the image
+
+```bash
+bash deploy/ec2.sh build
+bash deploy/ec2.sh doctor
+```
+
+Use an immutable image digest for promoted deployments. The Docker build allowlist includes code, a configuration and dependency lock. It excludes recordings, weights and secrets. Do not move to real recordings if the import check fails.
+
+## 3. Provision separate model assets
+
+Confirm model usage terms, accept the [Community-1 access conditions](https://huggingface.co/pyannote/speaker-diarization-community-1) under an authorized account and use a read-scoped token. On an interactive Bash host the following subshell limits token lifetime. Do not enter the token in chat or put it in an image.
+
+```bash
+(
+  set -e
+  read -rsp "Hugging Face read token " HF_TOKEN
+  echo
+  export HF_TOKEN
+  bash deploy/ec2.sh fetch hi en pyannote
+)
+bash deploy/ec2.sh verify
+```
+
+Verification checks the existing ASR snapshot under `~/parrotlet/model` without modifying it. The independent model store defaults to `~/parrotletx-models`. Override `PX_DATA`, `PX_MODELS` or `PX_RUNS` with absolute paths to relocate these directories. The model-fetch action does not need access to any audio. The offline run action does not use the token.
+
+## 4. Replay before changing ASR
+
+```bash
+export PX_TAG=pilot01
+bash deploy/ec2.sh replay
+```
+
+The helper submits `sambhu1` and `sambhu2` sequentially by default. Supply other basenames as arguments after the action. The helper expects WAV files and a matching JSON file for replay. It only mounts the selected inputs. The two JSON files can be flat arrays with `chunk_start`, `chunk_end` and `text` or session files with a `chunks` array.
+
+Open the matching session in `review/index.html` on an authorized computer with the identical original recording. Review speaker changes inside the first long chunk, marker handling, drug names, quantities, negations, mixed-language boundaries and unknown speakers. The viewer requires matching audio file bytes. A matching file only proves which recording the new session processed.
+
+## 5. Compare segmentation and batches
+
+```bash
+bash deploy/ec2.sh control
+bash deploy/ec2.sh full
+bash deploy/ec2.sh batch
+```
+
+The control uses the earlier energy cuts with the new loader. Full uses Silero with batch size one. Batch uses Silero with batch size two. Inspect the run identifiers, stage load times, memory peaks, retries, output coverage and transcript changes. The fallback to a smaller batch must be reported. No WER comparison is valid until human references are supplied.
+
+From a core Python installation use the following comparison for each recording.
+
+```bash
+root="${PX_RUNS:-$HOME/parrotletx-runs}"
+parrotletx compare "$root/$PX_TAG-full-sambhu1/session.json" "$root/$PX_TAG-batch-sambhu1/session.json"
+```
+
+### Recovery
+
+- If the helper fails on one file, use the same tag and retry only that file, for example `PX_RESUME=1 bash deploy/ec2.sh replay sambhu1`. A file that never started needs a fresh invocation without the resume flag.
+- A timeout, bad model digest or failed worker prevents a complete status. Inspect `state.json`, then check GPU headroom, the exact profile and asset verification. Never silently substitute FP16. For a token-limit error, reduce window length or evaluate a larger token cap on a separate run.
+- A mismatched waveform requires a new output directory. Damaged checkpoints fail closed. Use a new tag and retain the failed run for authorized diagnosis.
+- To roll back, select the previously validated image using `PX_IMAGE` and a fresh tag. No external service or original ASR data needs modification.
+
+The helper serializes use of device 0 among jobs sharing a results root. It cannot prevent unrelated processes from using the same GPU. The first validation target is one recording at a time.
