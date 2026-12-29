@@ -46,7 +46,15 @@ export PX_TAG=pilot01
 bash deploy/ec2.sh replay
 ```
 
-The helper submits `sambhu1` and `sambhu2` sequentially by default. Supply other basenames as arguments after the action. The helper expects WAV files and a matching JSON file for replay. It only mounts the selected inputs. The two JSON files can be flat arrays with `chunk_start`, `chunk_end` and `text` or session files with a `chunks` array.
+The helper submits `sambhu1` and `sambhu2` sequentially by default. Supply other basenames as arguments after the action. The helper expects WAV files and a matching JSON file for replay. The container receives only the selected inputs and the current private output directory. The two JSON files can be flat arrays with `chunk_start`, `chunk_end` and `text` or session files with a `chunks` array.
+
+In the core Python environment, verify each result before review.
+
+```bash
+for name in sambhu1 sambhu2; do
+  parrotletx check-run "${PX_RUNS:-$HOME/parrotletx-runs}/$PX_TAG-replay-$name"
+done
+```
 
 Open the matching session in `review/index.html` on an authorized computer with the identical original recording. Review speaker changes inside the first long chunk, marker handling, drug names, quantities, negations, mixed-language boundaries and unknown speakers. The viewer requires matching audio file bytes. A matching file only proves which recording the new session processed.
 
@@ -69,7 +77,7 @@ parrotletx compare "$root/$PX_TAG-full-sambhu1/session.json" "$root/$PX_TAG-batc
 
 ### Recovery
 
-- If the helper fails on one file, use the same tag and retry only that file, for example `PX_RESUME=1 bash deploy/ec2.sh replay sambhu1`. A file that never started needs a fresh invocation without the resume flag.
+- If the helper fails on one file, use the same tag and retry only that file, for example `PX_RESUME=1 bash deploy/ec2.sh replay sambhu1`. If no run manifest was created, choose a new tag and retry without the resume flag. The helper reserves an output directory before starting the container.
 - A timeout, bad model digest or failed worker prevents a complete status. Inspect `state.json`, then check GPU headroom, the exact profile and asset verification. Never silently substitute FP16. For a token-limit error, reduce window length or evaluate a larger token cap on a separate run.
 - A mismatched waveform requires a new output directory. Damaged checkpoints fail closed. Use a new tag and retain the failed run for authorized diagnosis.
 - To roll back, select the previously validated image using `PX_IMAGE` and a fresh tag. No external service or original ASR data needs modification.

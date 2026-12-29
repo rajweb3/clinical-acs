@@ -97,6 +97,8 @@ def run_pipeline(
         write(marker, dict(status="running", session_id=run["session_id"]))
         cache = Checkpoints(folder, resume)
         public = {k: v for k, v in asdict(cfg).items() if k not in {"asr_dir", "models"}}
+        # Public settings must survive a JSON round-trip without changing types.
+        public["languages"] = list(cfg.languages)
         runtime = software()
         used = {}
         flags = []

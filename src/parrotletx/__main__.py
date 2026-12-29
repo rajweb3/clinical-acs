@@ -11,7 +11,7 @@ from .config import Settings
 from .models import LOCK, fetch, verify
 from .pipeline import run_pipeline, software
 from .schema import RATE
-from .storage import read
+from .storage import read, read_verified_run
 
 
 def parser():
@@ -55,6 +55,8 @@ def parser():
     p = subs.add_parser("evaluate", help="Score a session against human reference JSON")
     p.add_argument("session")
     p.add_argument("reference")
+    p = subs.add_parser("check-run", help="Verify completed session and text export")
+    p.add_argument("folder", type=Path)
     p = subs.add_parser("compare", help="Compare paired sessions on the same recording")
     p.add_argument("first")
     p.add_argument("second")
@@ -72,6 +74,13 @@ def execute(args):
             "markers": sum(c.text.count("<is>") for c in chunks),
             "over_30s": sum(c.span.end - c.span.start > 30 * RATE for c in chunks),
             "check": "bounds_only",
+        }
+    if args.command == "check-run":
+        session = read_verified_run(args.folder)
+        return {
+            "verified": True,
+            "words": len(session["words"]),
+            "clinician_review_required": session["clinician_review_required"],
         }
     if args.command == "compare":
         from .evaluation import compare
@@ -117,7 +126,8 @@ def main():
     argv = sys.argv[1:]
     if (
         len(argv) == 2
-        and argv[0] not in ("doctor", "inspect", "run", "verify", "fetch", "evaluate", "compare")
+        and argv[0]
+        not in ("doctor", "inspect", "run", "verify", "fetch", "evaluate", "compare", "check-run")
         and not argv[0].startswith("-")
     ):
         argv.insert(0, "inspect")

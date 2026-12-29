@@ -12,6 +12,7 @@ case "$action" in
   preflight)
     nvidia-smi --query-gpu=name,driver_version,memory.total,memory.free --format=csv
     docker info --format '{{.DockerRootDir}}'
+    free -h
     df -h "$HOME" /
     docker system df
     exit 0
@@ -59,12 +60,21 @@ if (( $# == 0 ));then set -- sambhu1 sambhu2;fi
 for name in "$@"; do
   [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
   [[ -r "$data/$name.wav" ]] || { echo 'Input WAV missing' >&2; exit 1; }
+  if [[ "$action" == replay && ! -r "$data/$name.json" ]]; then
+    echo 'Replay JSON missing' >&2
+    exit 1
+  fi
+  output="$results/$tag-$action-$name"
+  if [[ ${PX_RESUME:-0} == 1 ]]; then
+    [[ ! -L "$output" && -f "$output/run.json" ]] || { echo 'No private run to resume' >&2; exit 1; }
+  else
+    mkdir -m 0700 "$output"
+  fi
   mounts=(--mount "type=bind,src=$data/$name.wav,dst=/input.wav,readonly"
-          --mount "type=bind,src=$results,dst=/runs")
+          --mount "type=bind,src=$output,dst=/output")
   extra=()
   case "$action" in
     replay)
-      [[ -r "$data/$name.json" ]] || { echo 'Replay JSON missing' >&2; exit 1; }
       mounts+=(--mount "type=bind,src=$data/$name.json,dst=/chunks.json,readonly")
       extra+=(--chunks /chunks.json) ;;
     control) extra+=(--vad energy --batch-size 1) ;;
@@ -72,5 +82,5 @@ for name in "$@"; do
   esac
   if [[ ${PX_RESUME:-0} == 1 ]];then extra+=(--resume);fi
   docker run "${common[@]}" "${mounts[@]}" "$image" run /input.wav \
-    "${opts[@]}" "${extra[@]}" --out "/runs/$tag-$action-$name"
+    "${opts[@]}" "${extra[@]}" --out /output
 done

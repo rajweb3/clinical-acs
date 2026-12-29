@@ -30,6 +30,7 @@ Use a private local WAV and matching ASR chunk JSON. These commands exercise ses
 parrotletx inspect ~/parrotlet/sambhu1.wav ~/parrotlet/sambhu1.json
 parrotletx run ~/parrotlet/sambhu1.wav --chunks ~/parrotlet/sambhu1.json \
   --device cpu --no-align --no-diarize --out runs/replay-local
+parrotletx check-run runs/replay-local
 ```
 
 Open [review/index.html](review/index.html) in a local browser. Choose the generated `session.json` and the original audio. The browser checks file identity before playback. Timed words play with 350 ms of context. Untimed words play the source chunk. The viewer reads files locally and makes no service calls.
@@ -68,6 +69,8 @@ The main guard is required for spawned workers. The package also exposes individ
 | `transcript.txt` | UTF-8 chunk text, joined with a single space and followed by one newline |
 | `benchmark.json` | Counts, timing, checkpoint reuse, retries and GPU peaks when available |
 | `run.json` and stage JSON | Private restart data. Treat these files as sensitive. |
+
+Use `parrotletx check-run DIR` or `read_verified_run(DIR)` on a finished run to check the completion flag, session digest, recording identity in the manifest, session IDs, summary and text export. Keep the hidden lock file with the run. Verification checks internal consistency only.
 
 Use one private directory per recording and experiment. Concurrent writes to the same directory are rejected. A failed job can be retried with `--resume`. A cached stage is excluded from fresh speed claims. Never publish a run directory.
 

@@ -2,11 +2,12 @@
 
 ## Reproduced locally
 
-- Linux CPU, Python 3.12, PyTorch and torchaudio 2.8.0 CPU builds, Transformers 4.57.3, Silero 6.2.0. This differs from the target GPU image. The full local unit and integration run passed 42 tests with no skips.
+- Linux CPU, Python 3.12, PyTorch and torchaudio 2.8.0 CPU builds, Transformers 4.57.3, Silero 6.2.0. This differs from the target GPU image. The full local unit and integration run passed 49 tests with no skips.
 - Tested FFmpeg decoding, synthetic CTC paths against exhaustive search, real tiny transformer networks, tensor batch parity, numerical error rejection, simulated memory pressure, real Silero silence detection, speaker fixtures, worker cleanup, file permissions, retries and checkpoint invalidation.
 - Verified the locked Hindi and English checkpoints and used them for a local CPU replay. The English checkpoint loader reported a missing augmentation-only masking vector. The model runs in evaluation mode. No clinical accuracy claim follows from this test.
+- Verified the pinned Kannada checkpoint on CPU, loaded the CTC model and processed a one-second synthetic silence control. The supplied Kannada word was marked low evidence and given no timestamp. This verifies loading and inference only. Kannada speech and bilingual timing still require representative labeled recordings.
 - Checked the local viewer in Chromium with a correct and an incorrect recording. The correct file enabled word playback, the mismatch blocked it and the test recorded no HTTP requests. The page fit a 375-pixel viewport.
-- The Linux Python 3.11 dependency dry run resolved 123 packages using binary distributions. The Docker image and AWS runtime were not available locally.
+- The Linux Python 3.11 dependency dry run resolved 123 packages using binary distributions. A simulated Docker command validated the shell wrapper’s argument parsing, offline flags, private per-run mounts and resume behavior. The Docker image and AWS runtime were not available locally.
 
 ## Private recording replay
 

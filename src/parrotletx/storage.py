@@ -85,3 +85,37 @@ class Checkpoints:
         write(path, dict(key=key, data=data, digest=digest(data), metrics=stats))
         self.report[name] = {"cached": False, **stats}
         return data
+
+
+def read_verified_run(folder):
+    """Read a completed session under a shared lock and verify its exported text."""
+    import fcntl
+
+    folder = Path(folder)
+    with (folder / ".lock").open("rb") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Output directory is in use") from None
+        state = read(folder / "state.json")
+        if state.get("status") != "complete":
+            raise ValueError("Run is incomplete")
+        session = read(folder / "session.json")
+        if state.get("session_digest") != digest(session):
+            raise ValueError("Session digest mismatch")
+        run = read(folder / "run.json")
+        benchmark = read(folder / "benchmark.json")
+        if any(
+            record.get("session_id") != session["session_id"] for record in (state, run, benchmark)
+        ):
+            raise ValueError("Inconsistent session identifiers")
+        if (
+            run["audio_sha256"] != session["audio"]["sha256"]
+            or benchmark["summary"] != session["summary"]
+        ):
+            raise ValueError("Run metadata mismatch")
+        if (folder / "transcript.txt").read_bytes() != (session["transcript"] + "\n").encode(
+            "utf-8"
+        ):
+            raise ValueError("Transcript export mismatch")
+        return session

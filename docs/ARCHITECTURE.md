@@ -141,7 +141,7 @@ For a timed word, intersect its interval with each speaker's turns on the exclus
 
 ## 6. Session format and replay
 
-Keep `conversation-harness/0.1` sessions intact as baselines. Use `conversation-harness/0.2` for new results. Permit gaps between VAD windows and keep recording duration independent of the final speech boundary. Validate the audio length, window bounds, source text references and monotonicity separately. A gap needs no fake silence chunk.
+Keep `conversation-harness/0.1` sessions intact as baselines. Use `conversation-harness/0.2` for new results. Permit gaps between VAD windows and keep recording duration independent of the final speech boundary. Validate the audio length, window bounds, source text references and monotonicity separately. A gap needs no fake silence chunk. Declared source duration has a one-millisecond rounding tolerance. Sample counts and redundant timing representations must agree on the canonical clock.
 
 | Field | Required meaning |
 |---|---|

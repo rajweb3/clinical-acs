@@ -6,6 +6,6 @@ The GPU run script mounts the selected audio, optional legacy transcript and mod
 
 Only install trusted dependencies, snapshots and local provider factories. Review third-party terms. A checksum detects accidental changes against a trusted manifest. A malicious writer to the manifest or a run directory can change the integrity records. Restrict access accordingly.
 
-Atomic replacements protect individual outputs. Check `state.json` before reading a session and validate the session digest. Read after the writer exits. A crash can leave a private worker directory or an old committed result. Close workers and inspect the run before applying the approved retention process. Never prune unrelated deployments or caches.
+Atomic replacements protect individual outputs. Use `parrotletx check-run DIR` before consuming a session or read it through `read_verified_run(DIR)`. These take a shared lock and check the completion state and session digest. Read after the writer exits. A crash can leave a private worker directory or an old committed result. Close workers and inspect the run before applying the approved retention process. Never prune unrelated deployments or caches.
 
 The offline viewer displays sensitive text using text nodes. It validates the original file bytes for playback. A replay with no preexisting source identity still requires human verification of the original pairing. The viewer does not prove speaker roles, treatment details or clinical accuracy. No generated record should be finalized without clinician review.

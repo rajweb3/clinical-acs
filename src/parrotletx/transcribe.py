@@ -1,6 +1,7 @@
 """Stages can run in separate processes. Models stay caller-owned."""
 
 import json
+import math
 from pathlib import Path
 
 from .batching import transcribe_windows
@@ -19,8 +20,49 @@ def load_chunks(path, length):
     return parse_chunks(data, length)
 
 
+def _seconds(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise ValueError("Invalid time in source transcript")
+    return round(value * RATE)
+
+
+def _bounds(row):
+    # A 0.2 session contains both clocks. Never silently prefer a conflicting pair.
+    candidates = []
+    for start, end, convert in (
+        ("start_sample", "end_sample", None),
+        ("start_seconds", "end_seconds", _seconds),
+        ("chunk_start", "chunk_end", _seconds),
+    ):
+        if start in row or end in row:
+            if start not in row or end not in row:
+                raise ValueError("Incomplete chunk bounds")
+            if convert is None:
+                candidates.append(Span(row[start], row[end]))
+            else:
+                candidates.append(Span(convert(row[start]), convert(row[end])))
+    if len(set(candidates)) != 1:
+        raise ValueError("Missing or inconsistent chunk bounds")
+    return candidates[0]
+
+
 def parse_chunks(data, length):
-    rows = data["chunks"] if isinstance(data, dict) else data
+    if isinstance(data, dict):
+        audio = data.get("audio", {})
+        if not isinstance(audio, dict) or any(
+            key in audio and (type(audio[key]) is not int or audio[key] != expected)
+            for key, expected in (("sample_rate", RATE), ("samples", length), ("channels", 1))
+        ):
+            raise ValueError("Transcript audio metadata mismatch")
+        # Legacy duration was sometimes rounded to milliseconds.
+        if (
+            "duration_seconds" in data
+            and abs(_seconds(data["duration_seconds"]) - length) > RATE // 1000
+        ):
+            raise ValueError("Transcript duration mismatch")
+        rows = data.get("chunks")
+    else:
+        rows = data
     if not isinstance(rows, list):
         raise ValueError("Expected a list of chunks")
     result = []
@@ -32,18 +74,19 @@ def parse_chunks(data, length):
         key = row.get("chunk_id", f"c{i:03}")
         if not isinstance(key, str):
             raise ValueError("Chunk identifiers must be strings")
-        if "start_sample" in row:
-            start, end = row["start_sample"], row["end_sample"]
-        else:
-            start = round(float(row.get("chunk_start", row.get("start_seconds"))) * RATE)
-            end = round(float(row.get("chunk_end", row.get("end_seconds"))) * RATE)
-        span = Span(start, end)
-        if not key.strip() or len(key) > 128 or key in seen or start < last or end > length:
+        span = _bounds(row)
+        if (
+            not key.strip()
+            or len(key) > 128
+            or key in seen
+            or span.start < last
+            or span.end > length
+        ):
             raise ValueError("Invalid chunk ID or bounds")
         if not isinstance(row["text"], str) or not row["text"].strip():
             raise ValueError("Missing chunk text")
         seen.add(key)
-        last = end
+        last = span.end
         result.append(Chunk(key, span, row["text"]))
     return result
 

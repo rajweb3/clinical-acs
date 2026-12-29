@@ -111,6 +111,17 @@ def evaluate(session, reference):
         gold = reference["words"]
         if [w["text"] for w in gold] != a.split():
             raise ValueError("Provide a full ordered reference word list")
+        # Validate every label even if its word is missing from the prediction.
+        for item in gold:
+            lo, hi = item.get("start_seconds"), item.get("end_seconds")
+            if lo is None and hi is None:
+                continue
+            if (
+                type(lo) not in (float, int)
+                or type(hi) not in (float, int)
+                or not 0 <= lo < hi <= session["duration_seconds"] + 1e-6
+            ):
+                raise ValueError("Invalid reference word time")
         matcher = SequenceMatcher(
             None, [w["text"] for w in gold], [w["text"] for w in words], autojunk=False
         )
@@ -120,13 +131,6 @@ def evaluate(session, reference):
                 if r.get("speaker_id") and mapping is not None:
                     correct.append(mapping.get(h["speaker_id"]) == r["speaker_id"])
                 if r.get("start_seconds") is not None and h["start_seconds"] is not None:
-                    if (
-                        not 0
-                        <= r["start_seconds"]
-                        < r["end_seconds"]
-                        <= session["duration_seconds"] + 1e-6
-                    ):
-                        raise ValueError("Invalid reference word time")
                     starts.append(abs(h["start_seconds"] - r["start_seconds"]))
                     ends.append(abs(h["end_seconds"] - r["end_seconds"]))
         result.update(

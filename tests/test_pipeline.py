@@ -14,7 +14,7 @@ from parrotletx.alignment.router import bounded_gaps
 from parrotletx.evaluation import evaluate
 from parrotletx.models import verify
 from parrotletx.schema import RATE, Span, Timeline, Turn, Word
-from parrotletx.storage import digest, locked, read
+from parrotletx.storage import digest, locked, read, read_verified_run
 from parrotletx.vads.windows import speech_windows
 
 
@@ -140,6 +140,27 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(all(w["speaker_id"] is None for w in s["words"]))
         self.assertFalse((self.out / "vad.json").exists())
         self.assertFalse((self.out / "asr.json").exists())
+
+    def test_verified_export(self):
+        source = self.base / "source.json"
+        source.write_text(json.dumps([dict(chunk_start=0.0, chunk_end=0.7, text="test")]))
+        self.cfg = replace(self.cfg, alignment="none", diarization="none")
+        saved = self.process(chunks_path=source)
+        self.assertEqual(read_verified_run(self.out), saved)
+        with locked(self.out), self.assertRaisesRegex(RuntimeError, "in use"):
+            read_verified_run(self.out)
+        for name, content in (
+            ("transcript.txt", "other"),
+            ("state.json", "{}"),
+            ("session.json", "{}"),
+            ("benchmark.json", "{}"),
+        ):
+            path = self.out / name
+            old = path.read_bytes()
+            path.write_text(content)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                read_verified_run(self.out)
+            path.write_bytes(old)
 
     def test_tamper(self):
         self.write_audio(0)

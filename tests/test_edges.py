@@ -11,13 +11,53 @@ from parrotletx import Settings
 from parrotletx.alignment.multilingual import align_multilingual
 from parrotletx.alignment.wav2vec2 import Wav2Vec2Aligner
 from parrotletx.asr.native import read_prompt
-from parrotletx.evaluation import compare
+from parrotletx.evaluation import compare, evaluate
 from parrotletx.models import LOCK
 from parrotletx.schema import Chunk, Span, Word
+from parrotletx.transcribe import parse_chunks
 from parrotletx.vads.windows import energy_windows
 
 
 class EdgeTests(unittest.TestCase):
+    def test_replay_declared_audio(self):
+        source = {
+            "duration_seconds": 1.0,
+            "chunks": [{"chunk_start": 0, "chunk_end": 0.65, "text": "speech"}],
+        }
+        self.assertEqual(parse_chunks(source, 16000)[0].span, Span(0, 10400))
+        for changes in (
+            {"duration_seconds": 1.4},
+            {"audio": {"samples": 15999}},
+            {"audio": {"channels": 2}},
+            {"audio": {"sample_rate": 8000}},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                parse_chunks({**source, **changes}, 16000)
+
+    def test_replay_conflicting_coordinates(self):
+        row = dict(
+            start_sample=1600, end_sample=8000, start_seconds=0.1, end_seconds=0.5, text="hi"
+        )
+        self.assertEqual(parse_chunks([row], 16000)[0].span, Span(1600, 8000))
+        for changes in (
+            {"end_seconds": 0.51},
+            {"start_seconds": False},
+            {"chunk_start": 0.1},
+            {"end_sample": 8000.1},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                parse_chunks([{**row, **changes}], 16000)
+
+    def test_bad_unmatched_reference(self):
+        prediction = dict(duration_seconds=1, words=[], transcript="")
+        for data in (
+            dict(start_seconds=0.2),
+            dict(end_seconds=0.5),
+            dict(start_seconds=0, end_seconds=4),
+        ):
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, "reference word time"):
+                evaluate(prediction, dict(transcript="yes", words=[dict(text="yes", **data)]))
+
     def test_language_retry(self):
         class Local:
             def __init__(self, lang):
