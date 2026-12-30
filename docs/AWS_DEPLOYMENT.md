@@ -1,6 +1,6 @@
 # AWS pilot runbook
 
-Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The 0.3.1 container ran on the T4. The 0.4.0 container has not been tested there.
+Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The 0.4.0 container ran on the T4. The 0.4.1 container has not been tested there.
 
 ## 1. Verify resources first
 
@@ -11,7 +11,7 @@ ls -lh ~/parrotlet/{sambhu1,sambhu2}.{wav,json}
 ls -ld ~/parrotlet/model/{encoder,projector,decoder}
 ```
 
-Verify free VRAM and host memory and check the filesystem used by Docker. A historical reading of 5.9 GiB free at root is insufficient headroom for the planned image build. Recheck current storage, allocate space for image layers, build cache and outputs, and allow for a second image during upgrades. The default Hindi, English and speaker assets need about 1.67 GB of model files beyond the existing ASR checkpoint. Kannada adds about 1.26 GB and the Nemotron speaker model about 0.4 GB. The 0.3.1 image used 13.6 GB on disk. The 0.4.0 image adds an estimated 0.2 GB. These numbers exclude Docker, temporary files and the free-space reserve. Do not prune unrelated resources.
+Verify free VRAM and host memory and check the filesystem used by Docker. A historical reading of 5.9 GiB free at root is insufficient headroom for the planned image build. Recheck current storage, allocate space for image layers, build cache and outputs, and allow for a second image during upgrades. The default Hindi, English and speaker assets need about 1.67 GB of model files beyond the existing ASR checkpoint. Kannada adds about 1.26 GB and the Nemotron speaker model about 0.4 GB. The 0.3.1 image used 13.6 GB on disk. The Nemotron libraries add an estimated 0.2 GB. These numbers exclude Docker, temporary files and the free-space reserve. Do not prune unrelated resources.
 
 ## 2. Build the image
 
@@ -59,7 +59,7 @@ PX_CONFIG="$HOME/t4-short.yaml" PX_TAG=short01 bash deploy/ec2.sh full sambhu1
 
 ### Use the clinic profile
 
-[configs/clinic.yaml](../configs/clinic.yaml) turns on the script lock, extended word times and the Nemotron speaker model, and merges speech across pauses of up to 5 seconds. Use a new tag, so that earlier results stay available for comparison.
+[configs/clinic.yaml](../configs/clinic.yaml) turns on the script lock, extended word times, the check for quiet voices and the Nemotron speaker model, and merges speech across pauses of up to 5 seconds. Use a new tag, so that earlier results stay available for comparison.
 
 ```bash
 export PX_CONFIG="$PWD/configs/clinic.yaml"
@@ -133,7 +133,7 @@ parrotletx compare "$root/$PX_TAG-full-sambhu1/session.json" "$root/$PX_TAG-batc
 - If the helper fails on one file, use the same tag and retry only that file, for example `PX_RESUME=1 bash deploy/ec2.sh replay sambhu1`. If no run manifest was created, choose a new tag and retry without the resume flag. The helper reserves an output directory before starting the container.
 - A timeout, bad model digest or failed worker prevents a complete status. Read the message, then check GPU headroom, the exact profile and asset verification. Never silently substitute FP16. For a token-limit error, set a shorter window or a larger token cap in a copied profile, pass it with `PX_CONFIG` and use a new tag.
 - Finished ASR windows are kept after any failure. `PX_RESUME=1` with the same tag and profile continues at the first missing window. Changing a setting that affects text decodes all windows again.
-- Exit status 3 means that a run finished with failed intervals under `failure_policy: partial`. The helper continues with the next recording and returns 3 at the end. Do not pass that session to clinical documentation. Resume the run, or review each gap against the audio.
+- Exit status 0 means complete, 1 an error, 2 invalid arguments and 3 a run that finished with failed intervals under `failure_policy: partial`. This holds for `asr` too. The helper continues with the next recording and returns 3 at the end. Do not pass that session to clinical documentation. Resume the run, or review each gap against the audio.
 - `docker stop` and Ctrl-C end the worker, remove temporary audio and mark the run failed. After a power loss or `docker kill`, resume the same run to clear leftovers, or handle the directory under the retention process.
 - A mismatched waveform requires a new output directory. Damaged checkpoints fail closed. Use a new tag and retain the failed run for authorized diagnosis.
 - To roll back, select the previously validated image using `PX_IMAGE` and a fresh tag. No external service or original ASR data needs modification.

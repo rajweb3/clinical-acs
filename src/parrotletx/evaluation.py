@@ -8,10 +8,14 @@ import numpy as np
 
 
 def _normalized(text):
+    """Words to compare. Punctuation separates them, and invisible characters do not count.
+
+    Indian scripts have joiners that change nothing or little on the page. Writers and
+    recognizers use them differently.
+    """
     normalized = unicodedata.normalize("NFC", text.casefold())
-    return "".join(
-        " " if unicodedata.category(c).startswith("P") else c for c in normalized
-    ).split()
+    kinds = ((c, unicodedata.category(c)) for c in normalized)
+    return "".join(" " if k.startswith("P") else c for c, k in kinds if k != "Cf").split()
 
 
 def _rate(ref, hyp):
@@ -87,6 +91,11 @@ def evaluate(session, reference):
         "hypothesis_words": len(b.split()),
         "normalized_silence_insertions": len(hyp) if not ref else None,
         "timed_fraction": sum(w["start_sample"] is not None for w in words) / len(words)
+        if words
+        else None,
+        # Coverage says nothing about accuracy, so report how much of it rests on weak evidence.
+        "weak_timing_fraction": sum(bool(w.get("weak_timing")) for w in words)
+        / max(1, sum(w["start_sample"] is not None for w in words))
         if words
         else None,
         "unknown_fraction": sum(w["speaker_id"] is None for w in words) / len(words)

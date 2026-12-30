@@ -14,7 +14,7 @@ from typing import TypedDict
 import numpy as np
 
 from ..audio import load_audio
-from ..batching import script_flags, transcribe_windows
+from ..batching import quiet_flags, script_flags, transcribe_windows
 from ..config import MAX_BATCH_SIZE, Settings
 from ..models import LOCK, location, verify
 from ..provenance import locked_languages, window_settings
@@ -212,7 +212,7 @@ class ASRPipeline:
         with self._exclusive():
             self._check_open()
             samples = _waveform(audio)
-            _, windows, _ = plan_windows(samples, self._cfg, self._vad)
+            windows = plan_windows(samples, self._cfg, self._vad).windows
             return _languages(self._predict(samples, windows))[0] if windows else None
 
     def transcribe(
@@ -242,7 +242,8 @@ class ASRPipeline:
                 raise TypeError("progress_callback must be callable")
             samples = _waveform(audio)
             fingerprint = hashlib.sha256(samples.view(np.uint8)).hexdigest()
-            _, windows, cuts = plan_windows(samples, cfg, self._vad)
+            plan = plan_windows(samples, cfg, self._vad)
+            windows, cuts = plan.windows, plan.cuts
             predictions = (
                 self._predict(samples, windows)
                 if self._auto_language
@@ -251,6 +252,7 @@ class ASRPipeline:
             language, languages = _languages(predictions)
             retries = []
             failures = [] if cfg.failure_policy == "partial" else None
+            silent = []
             chunks = transcribe_windows(
                 samples,
                 windows,
@@ -259,6 +261,8 @@ class ASRPipeline:
                 retries=retries,
                 progress_callback=progress_callback,
                 failures=failures,
+                tentative=plan.tentative,
+                silent=silent,
             )
             failed = failures or []
             detected = {f"c{i:03}": p for i, p in enumerate(predictions, 1)}
@@ -318,6 +322,7 @@ class ASRPipeline:
                     else None,
                 },
                 review_flags=[{"issue": "forced_cut", "sample": cut} for cut in cuts]
+                + quiet_flags(windows, plan.quiet, silent)
                 + script_flags(chunks)
                 + [f.flag() for f in failed],
                 clinician_review_required=True,

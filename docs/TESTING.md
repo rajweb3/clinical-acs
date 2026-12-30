@@ -56,6 +56,8 @@ Test classes are independent, so the slower ones can run at the same time, for e
 | `tests/test_scripts.py` | Letters per language, the decoder filter in real greedy decoding, numerical guard order, finished batch rows, flags across resume and replay, and cache keys |
 | `tests/test_word_times.py` | Weak words, window edges, runs with numbers, punctuation, and that strict timing gives the earlier result. Both alignment routes get the same cases |
 | `tests/test_speakers.py` | The separate library. A stand-in package proves that only the speaker worker imports it, that its version invalidates the stage, and that a missing library stops the run before any stage |
+| `tests/test_quiet_speech.py` | A voice far below the main one, short replies in long silence, edges, sounds without words, flags, restart and replay |
+| `tests/test_replay.py` | A replay reports its own findings, keeps those about the text and keeps remarks by people |
 | `tests/test_conversation.py` | Lines for reading, short replies, ties, long silences, missing intervals and verification of the exported file |
 
 These tests use synthetic input. They show that the rules hold, not that times or speakers are correct on real speech. See the [validation record](VALIDATION.md) for the runs on public recordings.
@@ -96,8 +98,8 @@ parrotletx evaluate runs/test/session.json private/reference.json
 parrotletx compare runs/control/session.json runs/test/session.json
 ```
 
-- WER is Levenshtein edit distance divided by reference word count. Strict uses whitespace tokens. Normalized uses NFC, case folding and punctuation separation. CER uses concatenated normalized Unicode code points. An empty reference produces null rates and separate insertion counts.
+- WER is Levenshtein edit distance divided by reference word count. Strict uses whitespace tokens. Normalized uses NFC, case folding and punctuation separation, and ignores invisible characters such as the joiners of Indian scripts. CER uses concatenated normalized Unicode code points. An empty reference produces null rates and separate insertion counts.
 - Critical phrase counts are exact token checks. Independently inspect medication, dose, unit, negation and speaker errors.
 - Boundary errors use exact matched text blocks, summarized by median and 95th percentile in milliseconds. A match count must accompany errors. Repeated phrases can match the wrong occurrence and require human review.
 - DER uses optimal one-to-one label assignment by overlap, zero collar and overlapping speech included. Speaker accuracy on text matches counts unassigned words with a labeled reference as errors. Always report the denominator.
-- Compare reports paired output disagreement, not ground truth. Confirm identical windows for batch comparisons. Use `failure_policy: strict` for every benchmark. Both reports include `failed_windows`, and any nonzero value rules the run out of accuracy or speed claims. Evaluate separate Hindi, English, Hinglish, Kannada and Kannada-English sets. Add quiet replies, background noise, long continuous speech, many speakers and silence. Separate tuning calls from held-out calls.
+- Compare reports paired output disagreement, not ground truth. Confirm identical windows for batch comparisons. Use `failure_policy: strict` for every benchmark. `timed_fraction` is coverage, not accuracy. `weak_timing_fraction` tells how much of it rests on weak evidence, and only reference word times give a timing error. Both reports include `failed_windows`, and any nonzero value rules the run out of accuracy or speed claims. Evaluate separate Hindi, English, Hinglish, Kannada and Kannada-English sets. Add quiet replies, background noise, long continuous speech, many speakers and silence. Separate tuning calls from held-out calls.

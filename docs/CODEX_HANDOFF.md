@@ -2,11 +2,17 @@
 
 Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local Git repository contains the starter baseline and implementation history. There is no remote configured. Keep private AWS inputs outside the checkout.
 
+## Changes in 0.4.1
+
+An independent review and the first Kannada run on the T4 led to four changes. The detector looks again for quiet voices when `quiet_speech` is on. A replay no longer repeats outdated findings. The ASR-only path returns status 3 for incomplete recordings. The T4 results of 0.4.0 are in the [validation record](VALIDATION.md). `configs/clinic.yaml` turns the new check on, and `configs/t4.yaml` still keeps the behavior of 0.3.1.
+
+The next step is a T4 run with the public Kannada clip, which lost 42 of 122 words before, and the two earlier recordings, whose text must not change. After that, keeping the recognizer loaded between recordings saves about 50 seconds each time.
+
 ## Changes in 0.4.0
 
 Four options, all off by default. `configs/t4.yaml` keeps the behavior of 0.3.1 and `configs/clinic.yaml` turns the options on. Read the [changelog](../CHANGELOG.md), then the script lock, extended timing and speaker model sections of the [architecture](ARCHITECTURE.md). The next step is a T4 run with the clinic profile on a Hindi-English and an English recording. Change a default only after both pass. Kannada needs its own recording and timing model.
 
-Still deferred: aligning both languages of a window in one pass, timing words with one unsupported letter, primary speakers during slight overlap, decoder confidence, keeping models loaded between recordings, a range for the number of speakers, stale flags after replay and hash-locked dependencies.
+Still deferred: aligning both languages of a window in one pass, timing words with one unsupported letter, primary speakers during slight overlap, decoder confidence, keeping models loaded between recordings, merging two labels of one voice, a range for the number of speakers and hash-locked dependencies.
 
 ## Changes in 0.3.1
 

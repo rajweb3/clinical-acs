@@ -1,4 +1,8 @@
-"""Run multiple recordings with one verified model and print aggregate diagnostics."""
+"""Run multiple recordings with one verified model and print aggregate diagnostics.
+
+Exit status: 0 when every recording is complete, 1 on an error, 2 for invalid arguments and 3
+when a recording has speech without text under failure_policy partial.
+"""
 
 import argparse
 import json
@@ -8,7 +12,7 @@ import parrotletx as px
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("audio", nargs="+")
     parser.add_argument("--checkpoint", default="~/parrotlet/model")
     parser.add_argument("--config", help="YAML profile. Its precision, VAD and batch size apply")
@@ -31,9 +35,11 @@ def main():
         models=args.models,
     ) as model:
         print(json.dumps({"load_seconds": round(perf_counter() - start, 3)}), flush=True)
+        incomplete = False
         for index, path in enumerate(args.audio, 1):
             start = perf_counter()
             result = model.transcribe(path)
+            incomplete = incomplete or result["status"] == "partial"
             print(
                 json.dumps(
                     {
@@ -52,6 +58,8 @@ def main():
                 ),
                 flush=True,
             )
+    if incomplete:
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":

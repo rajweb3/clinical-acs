@@ -4,12 +4,28 @@ import gc
 import sys
 
 from .errors import WindowFailure
-from .schema import RATE, Chunk, FailedWindow
+from .schema import RATE, Chunk, FailedWindow, window_id
 
 
 def script_flags(chunks):
     """Review flags for windows in which the script lock changed the recognizer's choice."""
     return [dict(chunk_id=c.id, issue="script_limited") for c in chunks if c.script_limited]
+
+
+def quiet_flags(windows, quiet, silent=()):
+    """Review flags for every voice that was found only after amplification.
+
+    A window in silent had such a sound and no other speech, and the recognizer found no words.
+    """
+    flags = []
+    for i, window in enumerate(windows, 1):
+        key = window_id(i)
+        for part in quiet:
+            start, end = max(window.start, part.start), min(window.end, part.end)
+            if start < end:
+                issue = "quiet_sound_without_text" if key in silent else "quiet_speech"
+                flags.append(dict(chunk_id=key, issue=issue, start_sample=start, end_sample=end))
+    return flags
 
 
 def transcribe_windows(
@@ -22,12 +38,15 @@ def transcribe_windows(
     progress_callback=None,
     failures=None,
     store=None,
+    tentative=(),
+    silent=None,
 ):
     """Return one chunk per window, in order.
 
     By default the first window without usable text raises. Pass a list as failures to
     record such windows there and continue. A result without any text always raises.
     An optional store loads finished windows and saves each new one as it completes.
+    A tentative window may hold no words at all. Its ID then goes to the list silent.
     """
     if type(batch_size) is not int or not 1 <= batch_size <= asr.max_batch_size:
         raise ValueError("Batch size exceeds the provider capability")
@@ -37,9 +56,10 @@ def transcribe_windows(
             raise ValueError("Invalid or overlapping window")
         previous = span.end
 
-    items = [(f"c{i:03}", s) for i, s in enumerate(windows, 1)]
+    items = [(window_id(i), s) for i, s in enumerate(windows, 1)]
     done = {}
     failed = {}
+    empty = []
 
     def dispatch(batch):
         reasons = {}
@@ -75,6 +95,9 @@ def transcribe_windows(
                 continue
             if not isinstance(outputs[key], str):
                 raise ValueError("ASR returned a result that is not text")
+            if not outputs[key].strip() and key in tentative:
+                empty.append(key)
+                continue
             if not outputs[key].strip():
                 reasons[key] = "empty_transcript"
                 continue
@@ -100,11 +123,13 @@ def transcribe_windows(
     for i in range(0, len(pending), batch_size):
         dispatch(pending[i : i + batch_size])
         if progress_callback is not None:
-            progress_callback((len(done) + len(failed)) / len(items))
+            progress_callback((len(done) + len(failed) + len(empty)) / len(items))
     if not pending and progress_callback is not None:
         progress_callback(1.0)
     if failed and not done:
         raise WindowFailure({k: f.reason for k, f in failed.items()})
     if failures is not None:
         failures.extend(failed[k] for k, _ in items if k in failed)
+    if silent is not None:
+        silent.extend(sorted(empty))
     return [done[k] for k, _ in items if k in done]

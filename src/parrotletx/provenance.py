@@ -17,15 +17,15 @@ ASR_SETTINGS = (
     "asr_min_free_gpu_gib",
     "asr_min_free_ram_gib",
     "script_lock",
+    "quiet_speech",
 )
 
 
 def window_settings(settings):
     if settings["vad"] == "energy":
         return None
-    return {
-        k: settings[k] for k in ("target_seconds", "limit_seconds", "padding_ms", "merge_gap_ms")
-    }
+    names = ("target_seconds", "limit_seconds", "padding_ms", "merge_gap_ms", "quiet_speech")
+    return {k: settings[k] for k in names}
 
 
 def locked_languages(settings):

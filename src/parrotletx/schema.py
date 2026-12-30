@@ -20,6 +20,11 @@ class Span:
             raise ValueError("Expected a positive interval in integer samples")
 
 
+def window_id(number):
+    """ID of a recognition window. The first window has number one."""
+    return f"c{number:03}"
+
+
 @dataclass(frozen=True)
 class Chunk:
     id: str

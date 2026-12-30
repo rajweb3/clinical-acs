@@ -1,14 +1,17 @@
 """The public API must also be testable offline without the model extras."""
 
+import importlib.util
+import io
 import json
 import subprocess
 import sys
 import unittest
 import wave
+from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
@@ -316,3 +319,44 @@ class PublicASR(unittest.TestCase):
             ],
             check=True,
         )
+
+
+class ExampleTests(unittest.TestCase):
+    """The standalone example must not report success for a recording with missing text."""
+
+    def run_example(self, *statuses):
+        path = Path(__file__).resolve().parents[1] / "examples/reuse_model.py"
+        spec = importlib.util.spec_from_file_location("reuse_model", path)
+        example = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(example)
+        results = [
+            dict(
+                status=status,
+                duration_seconds=1.0,
+                segments=[],
+                failed_intervals=[{}] * (status == "partial"),
+                text="",
+                review_flags=[],
+                provenance=dict(oom_retries=[]),
+            )
+            for status in statuses
+        ]
+        model = MagicMock()
+        model.__enter__.return_value.transcribe.side_effect = results
+        output = io.StringIO()
+        code = 0
+        with (
+            patch.object(example.px, "load_model", return_value=model),
+            patch.object(sys, "argv", ["reuse_model.py", *["a.wav"] * len(statuses)]),
+            redirect_stdout(output),
+        ):
+            try:
+                example.main()
+            except SystemExit as stop:
+                code = stop.code
+        return code, len(output.getvalue().splitlines())
+
+    def test_exit_status(self):
+        self.assertEqual(self.run_example("transcribed", "no_speech"), (0, 3))
+        # The queue continues after an incomplete recording and reports it at the end.
+        self.assertEqual(self.run_example("partial", "transcribed"), (3, 3))

@@ -1,5 +1,60 @@
 # Validation record
 
+## 0.4.1 · 31 December 2026
+
+Four changes after the T4 run of 0.4.0 and an independent review. Per-test results are in the [test evidence](evidence/0.4.1-tests.txt).
+
+| Environment (macOS arm64, CPU) | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Python 3.11.18, source, model and speaker libraries | 165 | 0 | 0 |
+| Python 3.10.22, source, model libraries | 164 | 0 | 1 |
+| Python 3.11.18, installed wheel, model and speaker libraries | 165 | 0 | 0 |
+| Python 3.11.18, installed wheel, required dependencies only | 143 | 0 | 22 |
+
+The skipped tests need PyTorch, Transformers, SciPy or the speaker library. Python 3.12 was not run again for this release. 30 single changes that each disable one new safeguard were applied in a temporary copy, and every one failed at least one test.
+
+### Quiet voices
+
+All measurements use the real Silero detector on a CPU. They show which speech reaches the recognizer, not what the recognizer makes of it.
+
+**Readers with different volume.** Ten public Kannada sentences from FLEURS, by loud and quiet readers in turn. The table gives the share of the quiet readers' sentences that reaches the recognizer.
+
+| Quieter than the main voice by | 0.4.0 | 0.4.1 |
+|---|---:|---:|
+| up to 20 dB | 97 to 98% | 97 to 98% |
+| 25 dB | 66% | 98% |
+| 30 dB | 27% | 98% |
+| 35 dB | 0% | 98% |
+| 40 dB | 0% | 94% |
+
+**Short replies.** Real replies from five recordings, made quiet and placed alone in 20 seconds of near silence.
+
+| Length of the reply | Number | Found at -40 dBFS | Found at -50 dBFS |
+|---|---:|---:|---:|
+| 0.8 to 1.6 s | 57 | 100% | 100% |
+| 0.4 to 0.8 s | 26 | 96% | 96% |
+| 0.25 to 0.4 s | 6 | 67% | 67% |
+
+A first version measured the volume over 20 seconds and found only 40% and 13% of 53 such replies. The review found that weakness.
+
+**Sounds without speech.** Nothing was found in one minute each of silence, hiss, loud noise, room noise, mains hum, breath-like bursts, knocks, footsteps and machine beeps. All of these sounds were generated.
+
+**Recordings.** The windows did not change in the Hindi-English clip, both AI-generated visits, one public clinic visit and one dictation. In the public Kannada clip, 24.5 seconds of speech were recovered. In the two other public visits and one dictation, 0.4 to 1.1 seconds were recovered.
+
+**Voices from outside.** Muffled speech with echo entered the recognizer at 25 and 35 dB below the main voice, and was flagged. At 45 dB below, it stayed out. The check cannot tell a quiet patient from a loud voice in the corridor.
+
+**With the real timing and speaker models.** The given text of the public Kannada clip was replayed on the new windows, on a CPU. All 122 words got a time, and 66 of the 70 words of the quiet readers got a label of their own. In both public clinic visits with recovered speech, the speaker model hears a voice at the same moment, although it never saw the result of the check.
+
+### Replay and exit status
+
+A session made without word times and speakers, replayed with both, kept six outdated findings in 0.4.0. It now keeps none of them and reports how many it replaced. The ASR-only path returned 0 for a recording with missing text and now returns 3.
+
+### Limits of this evidence
+
+- The 0.4.1 image has not run on the T4. How the recognizer handles recovered quiet speech is known only from four quiet Kannada sentences in the run of 0.4.0. It got one of them completely and three in part, and their text was mostly correct.
+- No recording from a clinic room with a distant patient was available.
+- A reply shorter than 0.4 seconds that stands alone in silence can still be missed.
+
 ## 0.4.0 · 31 December 2026
 
 Four options, all off by default. Per-test results are in the [test evidence](evidence/0.4.0-tests.txt).
@@ -65,11 +120,31 @@ The operator built the 0.3.1 image on a g4dn.xlarge and ran it offline with the 
 
 One clip per language is too little for an accuracy claim. The word error rate comes from a single reference and was scored with this package.
 
+### T4 run of 0.4.0
+
+The operator built the image on the same g4dn.xlarge and ran four recordings offline with `configs/clinic.yaml`.
+
+| | Hindi-English clip | English call | Kannada visit, AI-generated | Kannada read speech |
+|---|---:|---:|---:|---:|
+| Length | 70 s | 180 s | 131 s | 106 s |
+| Total time | 105 s | 127 s | 144 s | 113 s |
+| Letters of another script, before and now | 0, 0 | 432, 0 | not run, 0 | not run, 0 |
+| Windows with `script_limited` | 0 of 3 | 3 of 8 | 1 of 6 | 0 of 5 |
+| Words with a time | 172 of 177 | 363 of 363 | 233 of 234 | 80 of 80 |
+| Of these, weak | 121 | 65 | 155 | 35 |
+| Words with a speaker | 156 of 177 | 360 of 363 | 231 of 234 | 79 of 80 |
+| Voices | 2 | 2 | 3, but two people speak | 3 |
+
+- **Hindi-English.** The text is identical to 0.3.1, so the word error rate stays at 11.2%. No word changed speaker compared with the preview that the user had checked. GPU memory peaked at 11.0 GiB.
+- **English.** The user listened to the call and found the speakers correct. There is no reference text, so there is no word error rate.
+- **Kannada read speech.** 42 of 122 words are missing. The detector did not hear the male readers, who are about 30 dB quieter than the female ones in this clip. In the six sentences that were heard completely, 6 of 65 words and 9 of 510 letters are wrong, after removing invisible joining characters. Two of the six words differ only in spacing.
+- **Kannada visit.** The turns follow the conversation, but the doctor has one label until 0:37 and another from 0:43. The pitch is the same in both parts. The same happened in the AI-generated Hindi visit. Five other two-person recordings gave exactly two voices.
+- **Fixed cost.** About 50 seconds of every run go to checking and loading the recognizer.
+
 ### Limits of this evidence
 
-- The 0.4.0 image, CUDA for the Nemotron model and the built-in script lock with the production recognizer have not run on the T4.
-- Kannada recognition has not been tested. Kannada timing was tested on clean read speech only.
-- The Nemotron model gave one synthetic recording a third voice after about 45 seconds. It has not been checked by ear on an English conversation.
+- One Hindi-English clip and one Kannada clip have a reference text. That is too little for an accuracy claim. No real Kannada conversation was tested.
+- The share of words with a time is coverage. It says nothing about how exact the times are.
 - No recording has reference word times or complete reference speaker turns, so there is no boundary error and no diarization error rate.
 
 ## 0.3.1 · 30 December 2026

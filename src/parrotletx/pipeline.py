@@ -14,13 +14,13 @@ import numpy as np
 from .alignment.wav2vec2 import unresolved
 from .attribution import assign_word_speakers
 from .audio import load_audio
-from .batching import script_flags
+from .batching import quiet_flags, script_flags
 from .config import Settings
 from .diarization.nemotron import speaker_library
 from .models import LOCK
 from .provenance import ASR_SETTINGS, recognized, replayed
 from .schema import RATE, Chunk, FailedWindow, Span, Timeline, Turn, Word
-from .session import exports, make_session
+from .session import carried_flags, exports, make_session
 from .storage import WINDOWS, Checkpoints, digest, discard_leftovers, locked, read, write
 from .transcribe import parse_chunks, parse_failed
 from .version import __version__
@@ -124,6 +124,8 @@ def run_pipeline(
             speaker_runtime = {"transformers": speaker_library()}
         used = {}
         flags = []
+        # Earlier findings that this run works out again, by issue. The source has the details.
+        replaced = {}
         failed = []
         regions = None
         with TemporaryDirectory(dir=folder, prefix=".worker-") as tmp:
@@ -168,7 +170,8 @@ def run_pipeline(
                 asr = replayed(original)
                 if isinstance(original, dict):
                     original_sha = (original.get("audio") or {}).get("sha256")
-                    flags.extend(original.get("review_flags", []))
+                    kept, replaced = carried_flags(original.get("review_flags") or [])
+                    flags.extend(kept)
                     if original.get("transcript") is not None and original[
                         "transcript"
                     ] != " ".join(c.text for c in chunks):
@@ -187,7 +190,10 @@ def run_pipeline(
                 plan = stage(
                     "vad",
                     [],
-                    ["vad", "target_seconds", "limit_seconds", "merge_gap_ms", "padding_ms"],
+                    [
+                        *("vad", "target_seconds", "limit_seconds", "merge_gap_ms", "padding_ms"),
+                        "quiet_speech",
+                    ],
                 )
                 if plan["regions"] is not None:
                     regions = [Span(**s) for s in plan["regions"]]
@@ -201,7 +207,7 @@ def run_pipeline(
                         keys.append("languages")
                     result = stage(
                         "asr",
-                        plan["windows"],
+                        {k: plan[k] for k in ("windows", "tentative")},
                         keys,
                         ["parrotlet"],
                         # A failed window is retried on resume, never served from cache.
@@ -209,6 +215,8 @@ def run_pipeline(
                     )
                     chunks = [Chunk(**{**c, "span": Span(**c["span"])}) for c in result["chunks"]]
                     flags.extend(script_flags(chunks))
+                    windows, quiet = ([Span(**s) for s in plan[k]] for k in ("windows", "quiet"))
+                    flags.extend(quiet_flags(windows, quiet, result["silent"]))
                     failed = [
                         FailedWindow(f["id"], Span(**f["span"]), f["reason"])
                         for f in result["failed"]
@@ -271,6 +279,7 @@ def run_pipeline(
         flags.extend(f.flag() for f in failed if f.flag() not in flags)
         if replay:
             provenance["replay_sha256"] = digest(original)
+            provenance["replaced_review_flags"] = replaced
             if isinstance(original, dict):
                 provenance["original_revision"] = original.get("revision")
         session = make_session(

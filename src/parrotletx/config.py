@@ -46,6 +46,7 @@ class Settings:
     asr_min_free_ram_gib: float | None = None
     script_lock: bool = False
     word_times: str = "strict"
+    quiet_speech: bool = False
 
     def __post_init__(self):
         if not isinstance(self.languages, (tuple, list)) or any(
@@ -79,6 +80,10 @@ class Settings:
             raise ValueError("Use failure_policy strict or partial")
         if type(self.script_lock) is not bool:
             raise ValueError("Use script_lock true or false")
+        if type(self.quiet_speech) is not bool:
+            raise ValueError("Use quiet_speech true or false")
+        if self.quiet_speech and self.vad == "energy":
+            raise ValueError("quiet_speech needs a speech detector. Use vad silero or turn it off")
         if self.word_times not in {"strict", "extended"}:
             raise ValueError("Use word_times strict or extended")
         if self.device not in {"cpu", "cuda"} or self.precision not in {"bfloat16", "float32"}:

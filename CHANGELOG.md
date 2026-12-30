@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.1 · 31 December 2026
+
+Fixes from the first T4 run of 0.4.0 and an independent review. `configs/t4.yaml` still keeps the behavior of 0.3.1. Models, BF16, batch size one and offline inference are unchanged.
+
+### Added
+
+- **Quiet voices.** `quiet_speech: true` looks again for a voice that is much quieter than the main one, for example a patient far from the microphone. Before, such speech was lost without a trace. It is on in `configs/clinic.yaml`. Recovered voices are flagged and read `(quiet voice)` in the conversation and the review page.
+- `weak_timing_fraction` in `parrotletx evaluate`, because the share of words with a time says nothing about accuracy.
+
+### Fixed
+
+- A replay no longer repeats findings of an earlier run about word times and speakers. Findings about the text stay. `provenance.replaced_review_flags` counts the rest.
+- The ASR-only path, `examples/reuse_model.py` and `deploy/ec2.sh asr`, returns status 3 when a recording has speech without text. It returned 0 before.
+- Normalized error rates no longer count invisible joining characters. In Kannada they made correct words look wrong.
+- The workflow file for automatic tests is valid again.
+
+### Changed
+
+- A window that holds only a recovered quiet sound may stay without words. It is reported as `quiet_sound_without_text` and does not stop the run.
+- `deploy/ec2.sh control` turns the check for quiet voices off, because it uses no speech detector.
+
+### Tests
+
+- 19 new tests, 165 in total. They pass on Python 3.10 and 3.11 and against the installed wheel. 30 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
+- **Not tested:** the 0.4.1 image and recovered speech with the production recognizer on the T4.
+
+### Compatibility
+
+- New fields are additive. Sessions and finished runs from earlier releases still load, verify and replay.
+- Resuming an older run directory recomputes its stages, because the package version is part of every cache key.
+
 ## 0.4.0 · 31 December 2026
 
 Language, word timing and speaker options for clinic recordings. All are off by default, and `configs/t4.yaml` keeps the behavior of 0.3.1. `configs/clinic.yaml` turns them on for the T4 pilot. BF16, batch size one, offline inference and all earlier model pins are unchanged.

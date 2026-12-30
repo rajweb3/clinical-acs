@@ -1,10 +1,10 @@
 # ParrotletX
 
-**Offline speech pipeline for Conversation Harness · 0.4.0 · Release candidate**
+**Offline speech pipeline for Conversation Harness · 0.4.1 · Release candidate**
 
 Turn a consultation recording into a reviewable session. Start from audio or replay saved ASR chunks against the original recording. Text is preserved when word timing or speaker identity cannot be resolved. Every session requires clinician review. Clinical notes and speaker roles are outside this package.
 
-**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.3.1 ran on the target T4 with the production weights. The new options in 0.4.0 are off by default and still need their own T4 run. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
+**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.4.0 ran on the target T4 with the clinic profile in Hindi-English, English and Kannada. The check for quiet voices in 0.4.1 still needs its own T4 run. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
 
 ## Transcribe with one model load
 
@@ -20,7 +20,7 @@ with px.load_model("~/parrotlet/model") as model:
 print(result["status"], len(result["segments"]))
 ```
 
-After building the 0.4.0 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
+After building the 0.4.1 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
 
 The full text is in `result["text"]`. Read [the Python API guide](docs/ASR_API.md) for installation, model IDs, batching, optional language detection and passing a result directly into `run_pipeline`. See [the runnable example](examples/reuse_model.py) for timing two recordings without printing transcripts.
 
@@ -69,7 +69,7 @@ Use `--chunks FILE` to skip recognition, `--no-diarize` for alignment alone and 
 
 ### Choose the language of the recording
 
-[configs/clinic.yaml](configs/clinic.yaml) is the candidate profile for the T4 pilot. [configs/t4.yaml](configs/t4.yaml) keeps the behavior of 0.3.1. Set the languages for each recording.
+[configs/clinic.yaml](configs/clinic.yaml) is the profile for clinic recordings. [configs/t4.yaml](configs/t4.yaml) keeps the behavior of 0.3.1. Set the languages for each recording.
 
 | Conversation | Option | Text can use |
 |---|---|---|
@@ -82,12 +82,13 @@ parrotletx run recording.wav --config configs/clinic.yaml --languages hi en \
   --asr-dir ~/parrotlet/model --out runs/visit-1
 ```
 
-The profile turns on three options. Each also works alone.
+The profile turns on four options. Each also works alone.
 
 | Option | Effect | Default |
 |---|---|---|
 | `--script-lock` | The recognizer can only write the letters in the table above. Without it, clear English speech sometimes came out in Hindi or Malayalam letters. A window that wanted other letters gets the review flag `script_limited` | Off |
 | `--word-times extended` | Keeps the time of a word with weak evidence and marks it `weak_timing`. Also times English words at the start or end of a window and next to numbers. Numbers stay untimed | `strict` |
+| `--quiet-speech` | Looks again for a voice that is much quieter than the main one, such as a patient far from the microphone. Such lines read `(quiet voice)` in the conversation and get the review flag `quiet_speech`. A voice from a corridor can appear in the same way | Off |
 | `--diarization nemotron` | Speaker model that follows short replies better. It counts the speakers itself and needs [a separate library directory](docs/MODEL_SPECIFICATIONS.md#nemotron-speaker-model) | `pyannote` |
 
 Keep `en` in the list for Hindi and Kannada, because medicine names are usually written in English. The lock knows only these three languages. For a Marathi or Telugu recording, leave it off.
@@ -128,6 +129,17 @@ Use `parrotletx check-run DIR` or `read_verified_run(DIR)` on a finished run to 
 | `partial` | The run finishes as `incomplete`, lists the interval in `failed_intervals` and exits with status 3 | Review of a recording that cannot otherwise finish |
 
 The reasons are `empty_transcript`, `token_limit` and `non_finite_scores`. A run with no text at all always fails. An incomplete session sets `finalization_blocked`, and `check-run` and `read_verified_run` reject it. `check-run --allow-incomplete` verifies it for review only. Resume retries the failed windows, and the run becomes complete only when every window has text. Replaying an incomplete session keeps its gaps.
+
+### Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | Every recording is complete |
+| 1 | An error stopped the work |
+| 2 | Invalid arguments |
+| 3 | Finished, but some speech has no text |
+
+`parrotletx run`, the EC2 helper and `examples/reuse_model.py` use the same values.
 
 Use one private directory per recording and experiment. Concurrent writes to the same directory are rejected. A failed job can be retried with `--resume`. A cached stage is excluded from fresh speed claims. Never publish a run directory.
 

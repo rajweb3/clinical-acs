@@ -17,6 +17,27 @@ def bounds(span):
     )
 
 
+# Findings that every run works out again from its own settings, words and speakers.
+RUN_ISSUES = {"alignment_disabled", "diarization_disabled", "possible ASR marker"}
+
+
+def carried_flags(flags):
+    """Split the flags of a replayed source into those that still apply and a count of the rest.
+
+    The text is the same, so findings about speech and recognition stay. Findings about word
+    times and speakers describe the earlier run and are replaced by those of this one.
+    """
+    if not isinstance(flags, list) or any(not isinstance(flag, dict) for flag in flags):
+        raise ValueError("Expected a list of review flags")
+    kept, replaced = [], Counter()
+    for flag in flags:
+        if set(flag) == {"word_id", "chunk_id", "issue"} or flag.get("issue") in RUN_ISSUES:
+            replaced[flag["issue"]] += 1
+        else:
+            kept.append(flag)
+    return kept, dict(replaced)
+
+
 # After a longer silence the same speaker starts a new line.
 LINE_GAP = 5 * RATE
 
@@ -92,6 +113,8 @@ def conversation_text(session):
             text = " ".join(words[i]["text"] for i in run)
             parts.append(f"[? {text}]" if key else text)
         name = line["speaker_id"] or "UNKNOWN"
+        if line.get("quiet_voice"):
+            name += " (quiet voice)"
         text = f"[{_stamp(line['start_seconds'])}] {name}: {' '.join(parts)}"
         rows.append((starts[words[line["word_ids"][0]]["chunk_id"]], text))
     title = "Speaker labels are automatic. In [? ...] the speaker is not certain."
@@ -217,6 +240,17 @@ def make_session(
             )
         )
 
+    # Flags survive a replay, so a quiet voice stays visible in every later session.
+    quiet = [
+        f
+        for f in flags
+        if f.get("issue") in ("quiet_speech", "quiet_sound_without_text")
+        and all(type(f.get(k)) is int for k in ("start_sample", "end_sample"))
+    ]
+
+    def is_quiet(span):
+        return any(q["start_sample"] < span.end and q["end_sample"] > span.start for q in quiet)
+
     talk = []
     for speaker, group, unsure in conversation_lines(assigned, chunks, timeline.regular, failed):
         timed = [item.word.span for item in group if item.word.span]
@@ -229,6 +263,10 @@ def make_session(
                     word_ids[id(item)] for item in unsure if item.word.status != "punctuation"
                 ],
                 text=" ".join(item.word.text for item in group),
+                # Without word times, the window tells whether the voice was quiet.
+                quiet_voice=any(map(is_quiet, timed))
+                or not timed
+                and group[0].word.chunk_id in {q.get("chunk_id") for q in quiet},
                 **bounds(Span(timed[0].start, timed[-1].end) if timed else None),
             )
         )
@@ -255,7 +293,9 @@ def make_session(
         finalization_blocked=bool(failed),
         audio=dict(sha256=fingerprint, sample_rate=RATE, samples=length, channels=1),
         provenance=provenance,
-        speech_regions=[bounds(s) for s in regions] if regions is not None else None,
+        speech_regions=[dict(recovered=is_quiet(s), **bounds(s)) for s in regions]
+        if regions is not None
+        else None,
         chunks=chunks_out,
         failed_intervals=[dict(chunk_id=f.id, reason=f.reason, **bounds(f.span)) for f in failed],
         transcript=" ".join(c.text for c in chunks),
@@ -274,6 +314,10 @@ def make_session(
             assigned=sum(w["speaker_id"] is not None for w in rows),
             alignment_counts=dict(counts),
             speakers=len({s.speaker for s in timeline.regular}),
+            quiet_voice_seconds=sum(
+                q["end_sample"] - q["start_sample"] for q in quiet if q["issue"] == "quiet_speech"
+            )
+            / RATE,
             failed_windows=len(failed),
             failed_seconds=sum(f.span.end - f.span.start for f in failed) / RATE,
         ),

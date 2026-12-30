@@ -1,6 +1,6 @@
 # ParrotletX | Speech pipeline for Conversation Harness
 
-**Architecture v0.7 • 31 December 2026 • Implementation 0.4.0**
+**Architecture v0.8 • 31 December 2026 • Implementation 0.4.1**
 
 The output is a transcript that a reviewer can play back by speaker turn and, where the audio supports it, by word. Parrotlet supplies the text. Separate components locate the words in the recording and estimate who spoke them. A speaker label identifies a voice within one recording. Doctor and patient roles stay unknown until separately verified.
 
@@ -47,7 +47,7 @@ The Python package lives in `src/parrotletx/`. The command line calls the same r
 | `__init__.py` and `__main__.py` | Export the API, parse options and dispatch commands | Add CLI actions without putting inference in the CLI |
 | `schema.py` | Define sample intervals, chunks, words, turns and provider protocols | Add optional fields while preserving consumers |
 | `audio.py` | Decode local audio once with FFmpeg | Accept a new audio source with the same sample clock |
-| `vads/silero.py` and `vads/windows.py` | Detect speech and merge bounded windows on the original timeline | Swap detectors independently of window planning |
+| `vads/silero.py` and `vads/windows.py` | Detect speech, look again for quiet voices and merge bounded windows on the original timeline | Swap detectors independently of window planning |
 | `asr/api.py` and `asr/language.py` | Public model loader, lifecycle, timed segments and optional CPU language estimates | Keep detector evidence separate from ASR and alignment |
 | `asr/native.py`, `asr/parrotlet.py`, `batching.py` | Native tensor generation, caller-owned single-model wrapper and ID-preserving scheduling | Add a provider with a declared batch limit |
 | `asr/scripts.py` | Letters that each language may use and the decoder filter that enforces them | Add a language with its Unicode ranges |
@@ -100,6 +100,22 @@ The executable defaults live in [configs/t4.yaml](../configs/t4.yaml). Explicit 
 3. Prefer a pause near 25 seconds. If speech continues, choose a low-energy boundary before the 28-second cap, flag the forced cut and check boundary words. Count padding in the cap. Keep unique ownership of source audio at adjoining cuts. Reject oversize windows before inference. [Eka Care documents a 30-second limit and silent truncation](https://huggingface.co/ekacare/parrotlet-a-2.5-pro).
 4. Preserve the working BF16 decoder settings from the EC2 tests. FP16 produced non-finite logits and empty output on both supplied debug clips. Under the default `strict` policy, fail the ASR stage on empty active windows, generation limits or non-finite scores. Resume at the first window without a saved result.
 5. Start at batch size one. The [published inference example](https://huggingface.co/ekacare/parrotlet-a-2.5-pro) accepts one waveform. A scheduler can group jobs, but real GPU batching requires a tested tensor path with correct padding, masks, per-item stop conditions and ordering. Only then test two windows together. If memory is insufficient, split the batch and record the retry. Report sequential calls as sequential.
+
+### Quiet voices
+
+A detector adapts to the loudest voice. In a test with two readers, a voice 30 dB below the other lost 73% of its speech before recognition, although the detector found the same voice when it stood alone. Lost speech leaves no trace in the transcript, which makes it the worst failure for a scribe.
+
+`quiet_speech` checks only the audio that no window covers. That audio would never reach the recognizer.
+
+1. Take every stretch of at least one second between the windows, and at both ends.
+2. Cut it into pieces of 3 seconds that overlap by half. In a longer piece, the silence around a one-word reply would set the volume.
+3. Skip a piece below -65 dBFS, or more than 40 dB below the main voice. A person in the room is usually louder than that. A voice from a corridor often is not.
+4. Raise a copy of the piece to normal volume, by at most 40 dB, and run the detector on it.
+5. Plan the windows again with the new regions. The recognizer always gets the original audio.
+
+A recording without such a voice keeps exactly the same windows. Every recovered voice gets the review flag `quiet_speech`, its lines in the conversation read `(quiet voice)`, and its entry in `speech_regions` has `recovered: true`. The check cannot tell a quiet patient from a loud voice outside the room, so these marks matter.
+
+A window that holds only a recovered sound is tentative. If the recognizer writes no words for it, the run continues and records `quiet_sound_without_text`. For any other window, missing text stays a failure.
 
 ### Window checkpoints and failure policy
 
@@ -210,7 +226,9 @@ Keep `conversation-harness/0.1` sessions intact as baselines. Use `conversation-
 | `provenance.speaker_runtime` | Library version of a speaker model with its own directory. Empty for the default |
 | `failed_intervals`, `finalization_blocked` | Window ID, sample and second bounds and reason for each interval without text. Any entry sets `status` to `incomplete` and blocks finalization. `false` is not an approval |
 | `provenance.asr`, `provenance.settings_not_applied` | How the text was recognized, carried through replays, and the settings that did not apply. `origin` is `unrecorded` when the source never stored it |
-| `review_flags`, `clinician_review_required` | Preserve previous issues and add traceable timing, speaker and transcript issues. Keep review required. |
+| `review_flags`, `clinician_review_required` | Traceable timing, speaker and transcript issues. Keep review required. |
+| `provenance.replaced_review_flags` | In a replay, how many earlier findings were worked out again, by issue |
+| `speech_regions[].recovered`, `conversation[].quiet_voice`, `summary.quiet_voice_seconds` | Speech that was found only after amplification |
 
 Illustrative unresolved word record, showing how the UI can fall back to chunk playback. The field values illustrate the contract.
 
@@ -230,7 +248,9 @@ Illustrative unresolved word record, showing how the UI can fall back to chunk p
 }
 ```
 
-The fields from 0.3.1 and 0.4.0 are additive. Sources without them are read as before. Utterances never join across a failed interval. Consumers must treat `incomplete` as unfinished even when they display its text.
+A replay keeps findings about the text, such as `forced_cut`, `script_limited`, `quiet_speech` and failed windows, because the text is the same. It drops earlier findings about word times and speakers and reports its own. The source session still holds the old ones. A remark by a person has more fields than an automatic finding and always stays.
+
+The fields from 0.3.1 and later are additive. Sources without them are read as before. Utterances never join across a failed interval. Consumers must treat `incomplete` as unfinished even when they display its text.
 
 Use zero-based, end-exclusive Unicode code point offsets within the original chunk. Keep raw text, alignment, diarization and joined results as separate versioned artifacts. Key each stage by the input fingerprints, configuration and model revision. Changing a diarizer invalidates speaker assignment and display turns. Changing VAD invalidates windows, ASR, timing and derived turns. The full-WAV diarization output remains reusable.
 

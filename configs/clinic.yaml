@@ -9,6 +9,9 @@ batch_size: 1
 max_tokens: 256
 precision: bfloat16
 vad: silero
+# A patient far from the microphone can be missed next to a doctor who sits close to it.
+# Stretches without detected speech are checked again, alone and at normal volume.
+quiet_speech: true
 asr: parrotlet
 # Text can only use Latin letters and the letters of the languages above.
 script_lock: true

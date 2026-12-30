@@ -73,6 +73,11 @@ def parser():
         choices=["strict", "extended"],
         help="extended also keeps weak word times, marked as weak",
     )
+    p.add_argument(
+        "--quiet-speech",
+        action=argparse.BooleanOptionalAction,
+        help="Check stretches without detected speech again, alone and at normal volume",
+    )
     p.add_argument("--batch-size", type=int)
     p.add_argument("--num-speakers", type=int)
     p.add_argument("--vad", choices=["energy", "silero"])

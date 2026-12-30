@@ -58,6 +58,31 @@ class EdgeTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, "reference word time"):
                 evaluate(prediction, dict(transcript="yes", words=[dict(text="yes", **data)]))
 
+    def test_weak_times_are_reported_next_to_coverage(self):
+        def word(start, weak):
+            return dict(
+                text="a", start_sample=start, end_sample=9, speaker_id="A", weak_timing=weak
+            )
+
+        rows = [word(1, True), word(2, False), word(3, True), word(None, False), word(5, True)]
+        session = dict(transcript="a a a a a", words=rows, duration_seconds=1)
+        result = evaluate(session, dict(transcript="a a a a a"))
+        self.assertEqual((result["timed_fraction"], result["weak_timing_fraction"]), (0.8, 0.75))
+        # Sessions from before 0.4.0 have no such field.
+        old = [{k: v for k, v in w.items() if k != "weak_timing"} for w in rows]
+        result = evaluate({**session, "words": old}, dict(transcript="a a a a a"))
+        self.assertEqual(result["weak_timing_fraction"], 0)
+
+    def test_invisible_characters_are_not_errors(self):
+        written, heard = "ಹೋಟೆಲ್\u200cನೊಂದಿಗಲ್ಲ, ನೋವು", "ಹೋಟೆಲ್ನೊಂದಿಗಲ್ಲ ನೋವು"
+        self.assertNotEqual(written.replace(",", ""), heard)
+        session = dict(transcript=heard, words=[], duration_seconds=1)
+        result = evaluate(session, dict(transcript=written))
+        self.assertEqual((result["normalized_wer"], result["normalized_cer"]), (0, 0))
+        self.assertEqual(result["strict_wer"], 0.5)
+        result = evaluate({**session, "transcript": "ಹೋಟೆಲ್ ನೋವು"}, dict(transcript=written))
+        self.assertEqual(result["normalized_wer"], 0.5)
+
     def test_language_retry(self):
         class Local:
             def __init__(self, lang):

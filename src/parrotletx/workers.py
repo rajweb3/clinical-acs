@@ -93,15 +93,18 @@ def _execute(stage, cfg, audio, inputs, registry, checkpoint):
 
     if stage == "vad":
         detector = None if cfg.vad == "energy" else load(cfg.vad)
-        regions, windows, cuts = plan_windows(audio, cfg, detector)
+        plan = plan_windows(audio, cfg, detector)
         result = {
-            "regions": None if regions is None else [vars(s) for s in regions],
-            "windows": [vars(s) for s in windows],
-            "forced_cuts": cuts,
+            "regions": None if plan.regions is None else [vars(s) for s in plan.regions],
+            "windows": [vars(s) for s in plan.windows],
+            "forced_cuts": plan.cuts,
+            "quiet": [vars(s) for s in plan.quiet],
+            "tentative": plan.tentative,
         }
     elif stage == "asr":
-        windows = [Span(**x) for x in inputs]
+        windows = [Span(**x) for x in inputs["windows"]]
         retries = []
+        silent = []
         failures = [] if cfg.failure_policy == "partial" else None
         store = WindowStore(*checkpoint)
         chunks = transcribe_windows(
@@ -112,6 +115,8 @@ def _execute(stage, cfg, audio, inputs, registry, checkpoint):
             retries=retries,
             failures=failures,
             store=store,
+            tentative=inputs["tentative"],
+            silent=silent,
         )
         stats["oom_retries"] = retries
         stats["windows"] = {
@@ -123,6 +128,7 @@ def _execute(stage, cfg, audio, inputs, registry, checkpoint):
             "chunks": [{**vars(c), "span": vars(c.span)} for c in chunks],
             "failed": [{**vars(f), "span": vars(f.span)} for f in failures or []],
             "batch_sizes": sorted(store.batch_sizes),
+            "silent": silent,
         }
     elif stage == "alignment":
         chunks = [Chunk(c["id"], Span(**c["span"]), c["text"]) for c in inputs]

@@ -58,7 +58,7 @@ The return value is a JSON-compatible `TranscriptionResult`. Importing the packa
 | `audio` and `duration_seconds` | Normalized waveform fingerprint, sample format, count and original duration |
 | `language` and `languages` | Single agreed language or null, and distinct accepted window labels. Disabled by default. |
 | `revision` and `provenance` | Snapshot, package, device, decoding, VAD and batch settings, retries and optional language detector revision |
-| `review_flags` | Forced cuts that need listening checks. Later stages add marker, timing and speaker flags. |
+| `review_flags` | Forced cuts, windows limited by the script lock and quiet voices that need listening checks. Later stages add marker, timing and speaker flags. |
 
 The window end is exclusive. Word timing and speaker labels come from the downstream stages. No file is written by `transcribe`. Use a context manager or call `model.close()`. Calls on one handle are serial. Concurrent or reentrant calls fail with a busy error. Repeated close calls are safe. The handle releases its own references. Process isolation in the full runner remains preferable for enforcing GPU stage boundaries.
 
@@ -73,6 +73,10 @@ with px.load_model("~/parrotlet/model", config=cfg) as model:
 ```
 
 Use `("en",)` for English and `("kn", "en")` for Kannada. A window in which the recognizer preferred other letters has the review flag `script_limited`. Listen to it before using its text. `result["provenance"]["script_lock"]` lists the languages, or is null when the lock was off. The setting is unrelated to the optional language detection below, which never changes text.
+
+### Look for quiet voices
+
+`px.Settings(quiet_speech=True)` looks again for a voice that is much quieter than the main one. Each such voice has the review flag `quiet_speech` with its bounds in samples. A sound that turned out to have no words is reported as `quiet_sound_without_text` and is not a failure. The recognizer always gets the original audio. See the [design](ARCHITECTURE.md#quiet-voices).
 
 ### Windows without usable text
 

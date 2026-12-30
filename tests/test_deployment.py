@@ -112,6 +112,15 @@ exit "${FAKE_STATUS:-0}"
         self.invoke("asr", "sample", "missing", fail=True)
         self.env["PX_BATCH_SIZE"] = "0"
         self.invoke("asr", "sample", fail=True)
+        del self.env["PX_BATCH_SIZE"]
+        helper = Path(__file__).resolve().parents[1] / "deploy/ec2.sh"
+        for status in (0, 1, 3):
+            env = {**self.env, "FAKE_STATUS": str(status)}
+            done = subprocess.run(
+                ["bash", str(helper), "asr", "sample"], capture_output=True, env=env
+            )
+            self.assertEqual(done.returncode, status)
+            self.assertEqual(b"speech without text" in done.stderr, status == 3)
 
     def test_external_profile(self):
         profile = self.root / "my profile.yaml"
@@ -233,3 +242,5 @@ exit "${FAKE_STATUS:-0}"
                 self.assertIsNone(args.chunks)
                 self.assertEqual(args.batch_size, {"control": 1, "batch": 2}.get(action))
                 self.assertEqual(args.vad, "energy" if action == "control" else None)
+                # The control has no speech detector, so it cannot look for quiet voices.
+                self.assertEqual(args.quiet_speech, False if action == "control" else None)

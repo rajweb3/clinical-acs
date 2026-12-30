@@ -112,7 +112,7 @@ function render(data){
       const t=x.line,timed=t.start_seconds!==null,unsure=new Set(t.uncertain_word_ids);
       const row=el("p",""),play=el("button","▶  "+(timed?stamp(t.start_seconds):"--:--"),"seek meta");
       play.onclick=()=>seek(timed?t:x.chunk,timed?0.2:0,"Playing "+(t.speaker_id||"words without a speaker"),play);
-      row.append(play,el("span",t.speaker_id||"Unknown speaker","speaker"));
+      row.append(play,el("span",(t.speaker_id||"Unknown speaker")+(t.quiet_voice?" · quiet voice":""),"speaker"));
       for(const id of t.word_ids)row.append(el("span",byWord.get(id).text,unsure.has(id)?"unsure":"")," ");
       talk.append(row);
     }

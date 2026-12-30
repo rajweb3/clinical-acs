@@ -2,7 +2,7 @@
 # Invoke from the repository root. No instance or existing service is changed.
 set -euo pipefail
 umask 077
-image=${PX_IMAGE:-parrotletx:0.4.0}
+image=${PX_IMAGE:-parrotletx:0.4.1}
 data=${PX_DATA:-"$HOME/parrotlet"}
 models=${PX_MODELS:-"$HOME/parrotletx-models"}
 results=${PX_RUNS:-"$HOME/parrotletx-runs"}
@@ -115,7 +115,10 @@ if [[ "$action" == asr ]]; then
     inputs+=("$dst")
   done
   docker run "${common[@]}" --entrypoint python "$image" /app/examples/reuse_model.py \
-    "${selected[@]}" "${inputs[@]}" ${spoken[@]+"${spoken[@]}"}
+    "${selected[@]}" "${inputs[@]}" ${spoken[@]+"${spoken[@]}"} || {
+    code=$?
+    if [[ "$code" == 3 ]]; then echo 'A recording has speech without text' >&2; fi
+    exit "$code"; }
   exit 0
 fi
 common+=(--mount "type=bind,src=$models,dst=/models,readonly")
@@ -154,7 +157,7 @@ for name in "$@"; do
     replay)
       mounts+=(--mount "type=bind,src=$data/$name.json,dst=/chunks.json,readonly")
       extra+=(--chunks /chunks.json) ;;
-    control) extra+=(--vad energy --batch-size 1) ;;
+    control) extra+=(--vad energy --no-quiet-speech --batch-size 1) ;;
     batch) extra+=(--batch-size 2) ;;
   esac
   if [[ ${PX_RESUME:-0} == 1 ]];then extra+=(--resume);fi
