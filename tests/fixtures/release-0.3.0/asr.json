@@ -1,0 +1,56 @@
+{
+  "schema": "parrotletx/asr/1",
+  "status": "transcribed",
+  "text": "one <is> two.",
+  "segments": [
+    {
+      "chunk_id": "c001",
+      "start": 0.0,
+      "end": 0.25,
+      "start_sample": 0,
+      "end_sample": 4000,
+      "text": "one <is>",
+      "language": null,
+      "language_score": null
+    },
+    {
+      "chunk_id": "c002",
+      "start": 0.75,
+      "end": 1.0,
+      "start_sample": 12000,
+      "end_sample": 16000,
+      "text": "two.",
+      "language": null,
+      "language_score": null
+    }
+  ],
+  "duration_seconds": 1.0,
+  "language": null,
+  "languages": [],
+  "audio": {
+    "sha256": "08ecf64a26c6fba99e155a9587e13fd5858fbad912c8e906de59593957b75987",
+    "sample_rate": 16000,
+    "channels": 1,
+    "samples": 16000
+  },
+  "revision": "520dad753507b5480cccb3d5f6709c05fc5b2485",
+  "provenance": {
+    "package": "0.3.0",
+    "model": "ekacare/parrotlet-a-2.5-pro",
+    "device": "cpu",
+    "compute_type": "bfloat16",
+    "vad_method": "silero",
+    "batch_size": 1,
+    "max_tokens": 256,
+    "window_settings": {
+      "target_seconds": 25,
+      "limit_seconds": 28,
+      "padding_ms": 0,
+      "merge_gap_ms": 0
+    },
+    "oom_retries": [],
+    "language_detector": null
+  },
+  "review_flags": [],
+  "clinician_review_required": true
+}

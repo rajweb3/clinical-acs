@@ -22,9 +22,21 @@ class DeploymentTests(unittest.TestCase):
             (self.inputs / ("sample" + suffix)).touch()
         fake = self.root / "docker"
         fake.write_text("""#!/bin/bash
+[[ -z "${FAKE_LOG:-}" ]] || echo run >> "$FAKE_LOG"
 printf '%s\\0' "$@"
+exit "${FAKE_STATUS:-0}"
 """)
         fake.chmod(0o700)
+        for name, body in (
+            (
+                "nvidia-smi",
+                '[[ "$*" == *compute-apps* ]] && echo -n "${FAKE_BUSY:-}" || echo "${FAKE_GPU:-15000}"',
+            ),
+            ("free", 'echo "Mem: 15000 1 1 1 1 ${FAKE_RAM:-14000}"'),
+        ):
+            tool = self.root / name
+            tool.write_text(f"#!/bin/bash\n{body}\n")
+            tool.chmod(0o700)
         self.env = dict(
             PATH=f"{self.root}:" + os.environ["PATH"],
             HOME=str(self.root),
@@ -40,7 +52,7 @@ printf '%s\\0' "$@"
         if fail:
             self.assertNotEqual(cmd.returncode, 0)
             self.assertEqual(cmd.stdout, b"")
-            return
+            return cmd.stderr.decode()
         self.assertEqual(cmd.returncode, 0, cmd.stderr)
         flags = cmd.stdout.decode().split("\0")[:-1]
         image = flags.index("local-test")
@@ -74,6 +86,73 @@ printf '%s\\0' "$@"
         self.invoke("asr", "sample", "missing", fail=True)
         self.env["PX_BATCH_SIZE"] = "0"
         self.invoke("asr", "sample", fail=True)
+
+    def test_external_profile(self):
+        profile = self.root / "my profile.yaml"
+        profile.write_text("batch_size: 2")
+        mount = f"type=bind,src={profile},dst=/config.yaml,readonly"
+        self.env["PX_CONFIG"] = str(profile)
+        for action in ("replay", "full", "control", "batch", "verify", "doctor"):
+            with self.subTest(action=action):
+                flags, args = self.invoke(action, *([] if action == "doctor" else ["sample"]))
+                self.assertIn(mount, flags)
+                self.assertEqual(args.config, Path("/config.yaml"))
+        flags, args = self.invoke("asr", "sample")
+        self.assertIn(mount, flags)
+        self.assertEqual(args[1:], ["--checkpoint", "/asr", "--config", "/config.yaml", args[-1]])
+        self.env["PX_BATCH_SIZE"] = "1"
+        self.assertIn("--batch-size", self.invoke("asr", "sample")[1])
+        for bad in ("relative.yaml", str(self.root / "none.yaml"), str(self.root)):
+            self.env["PX_CONFIG"] = bad
+            self.assertIn("absolute path", self.invoke("full", "sample", fail=True))
+        del self.env["PX_CONFIG"]
+        self.env["PX_TAG"] = "default"
+        self.assertEqual(self.invoke("full", "sample")[1].config, Path("/app/configs/t4.yaml"))
+
+    def test_capacity_checks_are_independent(self):
+        cases = (
+            ({"FAKE_BUSY": "4242"}, "Another process", None),
+            ({"FAKE_GPU": "9000"}, "9000 MiB free, 12288", None),
+            ({"FAKE_RAM": "3000"}, "3000 MiB of memory available, 10240", None),
+            ({"FAKE_GPU": "9000", "FAKE_RAM": "3000"}, "9000 MiB free", "3000 MiB of memory"),
+            ({"FAKE_GPU": "[N/A]", "FAKE_RAM": "3000"}, "cannot be queried", "3000 MiB of memory"),
+            ({"PX_MIN_GPU_MIB": "x"}, "whole MiB", None),
+            ({"PX_MEMORY": "lots"}, "PX_MEMORY", None),
+        )
+        base = dict(self.env)
+        for extra, *messages in cases:
+            self.env = {**base, **extra}
+            for action in ("full", "asr"):
+                with self.subTest(extra=extra, action=action):
+                    error = self.invoke(action, "sample", fail=True)
+                    self.assertTrue(all(m in error for m in messages if m), error)
+            # Nothing was started, so no output directory was reserved.
+            self.assertFalse((self.root / "out/test-full-sample").exists())
+        self.env = {**base, "FAKE_BUSY": "4242", "PX_ALLOW_SHARED_GPU": "1"}
+        self.invoke("full", "sample")
+        # Replay does not load the recognizer. It needs an idle device, not 12 GiB.
+        self.env = {**base, "FAKE_GPU": "5000", "FAKE_RAM": "5000"}
+        self.invoke("replay", "sample")
+
+    def test_memory_limit_and_graceful_stop(self):
+        for action in ("asr", "full", "verify"):
+            flags, _ = self.invoke(action, "sample")
+            self.assertEqual(flags[flags.index("--memory") + 1], "13g")
+            self.assertEqual(flags[flags.index("--memory-swap") + 1], "13g")
+            self.assertEqual(flags[flags.index("--stop-timeout") + 1], "30")
+
+    def test_incomplete_run_does_not_stop_the_queue(self):
+        (self.inputs / "second.wav").touch()
+        helper = Path(__file__).resolve().parents[1] / "deploy/ec2.sh"
+        for status, runs in ((3, 2), (1, 1)):
+            log = self.root / f"log{status}"
+            env = {**self.env, "FAKE_STATUS": str(status), "FAKE_LOG": str(log)}
+            env["PX_TAG"] = f"s{status}"
+            cmd = subprocess.run(
+                ["bash", str(helper), "full", "sample", "second"], capture_output=True, env=env
+            )
+            self.assertEqual(cmd.returncode, status)
+            self.assertEqual(len(log.read_text().splitlines()), runs)
 
     def test_model_fetch_is_separate(self):
         flags, args = self.invoke("fetch", "hi", "en", "pyannote")

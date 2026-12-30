@@ -20,3 +20,10 @@ min_token_score: 0.10
 min_coverage: 0.60
 min_margin: 0.20
 worker_timeout: 1800
+# strict stops at the first window without usable text. partial records the gap and
+# leaves the session incomplete. Keep strict for benchmarks.
+failure_policy: strict
+# Checked before the recognizer loads. The GPU figure covers the measured 10.76 GiB peak.
+# The host figure is an estimate from the 8 GiB decoder. Use 0 to skip a check.
+asr_min_free_gpu_gib: 12
+asr_min_free_ram_gib: 10

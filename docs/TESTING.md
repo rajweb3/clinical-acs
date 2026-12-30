@@ -28,6 +28,24 @@ Check the skipped count. Synthetic tests cover batch IDs and failure recovery, f
 
 Run `python examples/reuse_model.py --help` to see the standalone smoke test. On the T4 run the ASR-only check from [the deployment guide](AWS_DEPLOYMENT.md) before the full pipeline. Time the initial load separately from both recordings. Do not compare inference from different recordings as if the only change were model warm-up.
 
+## Recovery and failure tests
+
+`tests/test_recovery.py` runs real worker processes on synthetic audio. It covers resume at a failed window, invalidation, damaged window files, both failure policies, batch isolation, termination signals, a killed parent, a killed worker and replay of incomplete sessions. `tests/test_errors.py` checks messages, exit codes and the independent capacity checks. It also fails when a new value is placed in a raised message without review. `tests/test_review.py` runs the review page's script with Node or the macOS JavaScript engine.
+
+`tests/test_worker_integration.py` needs PyTorch and Transformers. It creates a miniature random model in a temporary directory and runs the command line with the built-in recognizer in real workers. The shipped lock must reject that model, so the tests pin it in a temporary copy of the package. They also check that the tested package itself did not change. Never copy that approach outside a test, and never commit a generated model or lock. The three classes take about 20 to 40 seconds each and can run in parallel.
+
+```bash
+cd tests
+for name in BuiltInRecognizerTests CrashRecoveryTests PartialSessionTests; do
+  PYTHONPATH=../src python -m unittest -v test_worker_integration.$name &
+done
+wait
+```
+
+`tests/fixtures/release-0.3.0` was written by the released 0.3.0 code from one second of synthetic audio. Keep it unchanged to prove that older artifacts still load.
+
+Test classes are independent, so the slower ones can run at the same time, for example `python -m unittest test_recovery.PolicyTests` from `tests/`. The deployment tests need `flock` and are skipped on macOS.
+
 ## Real model tests
 
 Follow [the AWS runbook](AWS_DEPLOYMENT.md) or use the same commands without Docker in an isolated, compatible environment. To test alignment without the gated speaker weights run the following command after provisioning the two CTC models.
@@ -68,4 +86,4 @@ parrotletx compare runs/control/session.json runs/test/session.json
 - Critical phrase counts are exact token checks. Independently inspect medication, dose, unit, negation and speaker errors.
 - Boundary errors use exact matched text blocks, summarized by median and 95th percentile in milliseconds. A match count must accompany errors. Repeated phrases can match the wrong occurrence and require human review.
 - DER uses optimal one-to-one label assignment by overlap, zero collar and overlapping speech included. Speaker accuracy on text matches counts unassigned words with a labeled reference as errors. Always report the denominator.
-- Compare reports paired output disagreement, not ground truth. Confirm identical windows for batch comparisons. Evaluate separate Hindi, English, Hinglish, Kannada and Kannada-English sets. Add quiet replies, background noise, long continuous speech, many speakers and silence. Separate tuning calls from held-out calls.
+- Compare reports paired output disagreement, not ground truth. Confirm identical windows for batch comparisons. Use `failure_policy: strict` for every benchmark. Both reports include `failed_windows`, and any nonzero value rules the run out of accuracy or speed claims. Evaluate separate Hindi, English, Hinglish, Kannada and Kannada-English sets. Add quiet replies, background noise, long continuous speech, many speakers and silence. Separate tuning calls from held-out calls.

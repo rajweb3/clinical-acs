@@ -28,6 +28,24 @@ class Chunk:
 
 
 @dataclass(frozen=True)
+class FailedWindow:
+    """Active speech without usable text. It must stay visible in every later artifact."""
+
+    id: str
+    span: Span
+    reason: str
+
+    def flag(self):
+        return dict(
+            chunk_id=self.id,
+            issue="asr_window_failed",
+            reason=self.reason,
+            start_sample=self.span.start,
+            end_sample=self.span.end,
+        )
+
+
+@dataclass(frozen=True)
 class Word:
     chunk_id: str
     text: str

@@ -1,0 +1,59 @@
+"""Messages that are safe to show. Text written by another library is never repeated."""
+
+import re
+import traceback
+from pathlib import Path
+
+PACKAGE = Path(__file__).resolve().parent
+
+# Why a recognition window has no usable text. The codes are part of the session format.
+REASONS = {
+    "empty_transcript": "Missing transcript for an active speech window. Listen to this interval",
+    "token_limit": "Token limit reached. Reduce window length or raise max_tokens",
+    "non_finite_scores": "Non-finite decoder scores. Verify the model files and keep BF16 or FP32",
+}
+
+# Third-party failures get a fixed hint, matched by class name so nothing extra is imported.
+HINTS = {
+    "OutOfMemoryError": "GPU memory exhausted. Free the GPU or lower batch_size",
+    "MemoryError": "Host memory exhausted. Free memory or raise the container limit",
+    "CalledProcessError": "FFmpeg could not decode the recording. Check the file and its format",
+    "TimeoutExpired": "FFmpeg took too long to decode the recording",
+    "JSONDecodeError": "Invalid JSON. Check the transcript, session or checkpoint file",
+    "YAMLError": "Invalid YAML. Check the configuration file",
+    "ImportError": "A required library is missing or broken. Install the matching package extra",
+    "FileNotFoundError": "A file or program is missing. Check the input, models and FFmpeg",
+    "PermissionError": "Permission denied. Check the input, models and run directory",
+}
+
+
+class WindowFailure(RuntimeError, ValueError):
+    """Named windows without usable text, next to any windows that did complete.
+
+    Both bases are kept because callers of earlier releases catch either one.
+    """
+
+    def __init__(self, failures, completed=None):
+        self.failures = dict(failures)
+        self.completed = dict(completed or {})
+        super().__init__(". ".join(f"{key}: {REASONS[code]}" for key, code in failures.items()))
+
+
+def in_package(filename):
+    return Path(filename).resolve().is_relative_to(PACKAGE)
+
+
+def explain(exc):
+    """Return a message written by this package or a fixed hint, otherwise None.
+
+    A library can raise the same types as this package, from inside its frames.
+    Only an exception from one of our own raise statements keeps its message.
+    """
+    frames = traceback.extract_tb(exc.__traceback__)
+    if (
+        frames
+        and in_package(frames[-1].filename)
+        and re.match(r"raise \w+\(", frames[-1].line or "")
+    ):
+        return str(exc)
+    return next((HINTS[t.__name__] for t in type(exc).__mro__ if t.__name__ in HINTS), None)

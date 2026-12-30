@@ -1,5 +1,36 @@
 # Validation record
 
+## 0.3.1 · 30 December 2026
+
+Reliability changes only. No recording, production weight, Docker runtime or GPU was used, so no accuracy, speed or memory figure changes. Per-test results are in the [test evidence](evidence/0.3.1-tests.txt).
+
+| Environment (macOS arm64, CPU) | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Python 3.11.18, source, model libraries | 112 | 0 | 0 |
+| Python 3.10.22, source, model libraries | 112 | 0 | 0 |
+| Python 3.12.10, source, model libraries | 112 | 0 | 0 |
+| Python 3.11.18, installed wheel, model libraries | 112 | 0 | 0 |
+| Python 3.11.18, installed wheel, required dependencies only | 98 | 0 | 14 |
+| Python 3.13.1, source, no model libraries | 99 | 0 | 13 |
+
+Skipped tests need PyTorch, Transformers, Silero or, for one test, SciPy. Model libraries are PyTorch and torchaudio 2.9.1, Transformers 4.57.3, NumPy 2.2.6 and Silero 6.2.0. The installed wheel matched the source files. Lint, format, shell syntax and whitespace checks passed with Ruff 0.17.8 and Bash 3.2.
+
+- **Built-in recognizer.** A miniature random model went through verification, loading, decoding and export in the real worker process. The worker, a batch of two and the in-process API returned the same text.
+- **Corrupted models.** `verify`, `run` and `load_model` rejected single changed bits in the encoder, decoder, projector, tokenizer and prompt source, a truncated file, a missing file and unlisted extra weights. The shipped lock rejected the miniature model. The prompt digest rejected another source even when a test lock listed it.
+- **Hard crash.** The parent and worker were killed together during recognition. The run was rejected, resume removed the leftover audio and decoded only the missing windows, and the chunks matched an uninterrupted run. A worker whose parent was killed removed its audio. An altered saved window was rejected.
+- **Partial sessions.** Real decoding produced a token-limit gap and an empty-text gap. `check-run`, `read_verified_run` and strict replay rejected the session. Partial replay kept both gaps.
+- **Earlier artifacts.** `tests/fixtures/release-0.3.0` was produced by the committed 0.3.0 code. The finished run verifies, resumes and replays. The saved ASR result replays.
+- **Deliberate faults.** 19 single changes that each disable one new safeguard were applied in a temporary copy. Every fault failed at least one test. This check preceded the worker integration tests and a wording change in one message.
+
+### Limits of this evidence
+
+- The miniature model has random or briefly fitted weights. It proves control flow and integrity checks, never transcription quality, speed or memory use.
+- All runs used macOS on CPU. The image, Linux workers, CUDA memory recovery and BF16 decoding on the T4 were not exercised. CI has not run because the repository has no remote.
+- The EC2 helper ran with simulated `docker`, `nvidia-smi` and `free`, and a local replacement for `flock`.
+- Killing every process is close to a power loss but does not test storage that loses acknowledged writes.
+- The 10 GiB host memory requirement is an estimate until measured on the T4.
+- Real alignment and speaker models were not run for this release. Their code is unchanged.
+
 ## 0.3.0 · 30 December 2026
 
 The full local run passed 62 tests with no skips on Linux with Python 3.12, PyTorch and torchaudio 2.9.1 CPU builds, Transformers 4.57.3, NumPy 2.2.6 and Silero 6.2.0. A core-only run passed with six optional neural tests skipped. The Linux Python 3.11 binary dependency dry run resolved 127 packages. The Docker shell tests simulate the container command and check arguments and mounts. No Docker runtime or target GPU was available.

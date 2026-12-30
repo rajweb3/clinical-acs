@@ -5,6 +5,7 @@ import hashlib
 import json
 
 from ..config import MAX_BATCH_SIZE
+from ..errors import WindowFailure
 from ..schema import RATE
 
 SOURCE_DIGEST = "9d4b5d3fb55905b86a18294839313a20eb88cc3d8f62da1c9adf10486867acad"
@@ -100,7 +101,9 @@ class NativeASR:
         class NumericalGuard:
             def __call__(self, input_ids, scores):
                 if not torch.isfinite(scores.max(dim=-1).values).all().item():
-                    raise FloatingPointError("Invalid decoder scores")
+                    raise FloatingPointError(
+                        "Non-finite decoder scores. Verify the model files and keep BF16 or FP32"
+                    )
                 return scores
 
         with torch.inference_mode():
@@ -137,9 +140,12 @@ class NativeASR:
             sequences = outputs.tolist()
         if len(sequences) != len(clips):
             raise RuntimeError("Unexpected generation count")
-        result = {}
+        result, truncated = {}, {}
         for key, seq in zip(clips, sequences):
             if len(seq) >= self.max_tokens and self.tokenizer.eos_token_id not in seq:
-                raise RuntimeError("Token limit reached. Reduce window length or raise max_tokens")
+                truncated[key] = "token_limit"
+                continue
             result[key] = self.tokenizer.decode(seq, skip_special_tokens=True).strip()
+        if truncated:
+            raise WindowFailure(truncated, result)
         return result

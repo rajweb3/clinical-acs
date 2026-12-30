@@ -2,6 +2,12 @@
 
 Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local Git repository contains the starter baseline and implementation history. There is no remote configured. Keep private AWS inputs outside the checkout.
 
+## Changes in 0.3.1
+
+Reliability only. Read the [changelog](../CHANGELOG.md) and the window checkpoint section of the [architecture](ARCHITECTURE.md). No detection, decoding, alignment, diarization or assignment rule changed. Stage cache keys use the new package version, so resuming an older run directory recomputes it. The host memory requirement is an estimate. Measure it on the first T4 run.
+
+Reviewed but deliberately deferred: timing words with one unsupported letter, second-language retries next to numbers or punctuation, primary speakers during slight overlap, grouping of untimed words, decoder confidence, longer windows, stale flags after replay and hash-locked dependencies.
+
 ## Changes in 0.3.0
 
 Start with the [Python API](ASR_API.md) and `tests/test_asr_api.py`. The new in-process recognizer reuses weights and returns a fingerprinted ASR result. The full runner accepts that result after the recognizer closes. Keep the earlier CLI, low-level functions and session schema compatible. Stage cache keys now use the 0.3.0 package version. Use a fresh run directory when preserving the earlier baseline. The speaker labels and T4 performance of the full checkpoint are still unverified.

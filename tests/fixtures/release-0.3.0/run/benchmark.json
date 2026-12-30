@@ -1,0 +1,21 @@
+{
+  "uses_checkpoints": false,
+  "session_id": "d8f854ab-2960-4165-9f06-407ec45db098",
+  "audio_duration_seconds": 1.0,
+  "wall_seconds": 0.0359,
+  "real_time_factor": 0.03594,
+  "speed_multiplier": 27.827,
+  "stages": {},
+  "summary": {
+    "words": 3,
+    "timed": 0,
+    "assigned": 0,
+    "alignment_counts": {
+      "disabled": 2,
+      "marker": 1
+    },
+    "speakers": 0
+  },
+  "chunks": 2,
+  "source": "replay"
+}

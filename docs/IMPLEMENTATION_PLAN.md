@@ -5,7 +5,7 @@
 | 1. Reproduce source ingestion | `audio.py`, `transcribe.py`, `schema.py` | Replay legacy chunk arrays and session inputs. Reject inconsistent text, times or recording fingerprints. |
 | 2. Time and label frozen text | `alignment/`, `diarization/`, `attribution.py` | Real Hindi and English checkpoints tested for timing. Complete a gated real diarization run. |
 | 3. Produce new text | `vads/`, `asr/native.py`, `batching.py` | Actual Silero detections and small-network batch parity tested. Compare the full model on the T4 against historical output. |
-| 4. Run unattended | `workers.py`, `pipeline.py`, `storage.py` | Timeouts, process release, checkpoints, per-directory locks, partial failure and restart tests. Exercise interruptions on the host. |
+| 4. Run unattended | `workers.py`, `pipeline.py`, `storage.py` | Timeouts, process release, stage and window checkpoints, per-directory locks, failure policies, signal cleanup and restart tests. Exercise interruptions on the host. |
 | 5. Review and evaluate | `session.py`, `evaluation.py`, `review/index.html` | Measure timing coverage, playback and anonymous speaker accuracy on reviewed references. |
 | 6. Release | `Dockerfile`, `deploy/`, CI and runbook | Build on x86-64, complete GPU matrix, document residual errors and obtain sign-off. |
 

@@ -20,6 +20,8 @@ bash deploy/ec2.sh build
 bash deploy/ec2.sh doctor
 ```
 
+`doctor` exits with an error when the container has no GPU or too little free memory for the profile, and lists each problem.
+
 Use an immutable image digest for promoted deployments. The Docker build allowlist includes code, a configuration and dependency lock. It excludes recordings, weights and secrets. Do not move to real recordings if the import check fails.
 
 ### Exercise ASR independently
@@ -31,6 +33,30 @@ bash deploy/ec2.sh asr sambhu1 sambhu2
 ```
 
 Use `PX_BATCH_SIZE=2 bash deploy/ec2.sh asr sambhu1 sambhu2` only as a separate experiment after the batch-one baseline. This changes the number of windows per forward pass. The two recordings are always decoded sequentially. Use the full workflow below for text comparison and private session output.
+
+### Capacity checks and limits
+
+Before `asr`, `full`, `control` and `batch`, the helper checks the GPU and host memory separately and reports every problem. `replay` checks only that the GPU is idle and both can be read. The helper never stops another process.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PX_MIN_GPU_MIB` | 12288 | Free GPU memory required to load the recognizer. The measured peak was 10.76 GiB |
+| `PX_MIN_RAM_MIB` | 10240 | Available host memory required. An estimate from the 8 GiB decoder, not a measurement |
+| `PX_ALLOW_SHARED_GPU` | 0 | Set to 1 to run next to another GPU process |
+| `PX_MEMORY` | 13g | Container memory limit. Keep it above the host requirement and below physical memory |
+| `PX_CONFIG` | none | Absolute path of a YAML profile that replaces the one in the image |
+
+The runner repeats the memory check inside the container using the limits in the profile. Adjust both when changing them. Record the host memory peak on the first T4 run and update the estimate.
+
+### Use another profile without rebuilding
+
+```bash
+cp configs/t4.yaml "$HOME/t4-short.yaml"
+# Edit limit_seconds, target_seconds, max_tokens or failure_policy in the copy.
+PX_CONFIG="$HOME/t4-short.yaml" PX_TAG=short01 bash deploy/ec2.sh full sambhu1
+```
+
+The profile is mounted read-only. Model paths in it are replaced by the container paths. `control` and `batch` still set their own segmentation and batch size.
 
 ## 3. Provision separate model assets
 
@@ -88,7 +114,10 @@ parrotletx compare "$root/$PX_TAG-full-sambhu1/session.json" "$root/$PX_TAG-batc
 ### Recovery
 
 - If the helper fails on one file, use the same tag and retry only that file, for example `PX_RESUME=1 bash deploy/ec2.sh replay sambhu1`. If no run manifest was created, choose a new tag and retry without the resume flag. The helper reserves an output directory before starting the container.
-- A timeout, bad model digest or failed worker prevents a complete status. Inspect `state.json`, then check GPU headroom, the exact profile and asset verification. Never silently substitute FP16. For a token-limit error, reduce window length or evaluate a larger token cap on a separate run.
+- A timeout, bad model digest or failed worker prevents a complete status. Read the message, then check GPU headroom, the exact profile and asset verification. Never silently substitute FP16. For a token-limit error, set a shorter window or a larger token cap in a copied profile, pass it with `PX_CONFIG` and use a new tag.
+- Finished ASR windows are kept after any failure. `PX_RESUME=1` with the same tag and profile continues at the first missing window. Changing a setting that affects text decodes all windows again.
+- Exit status 3 means that a run finished with failed intervals under `failure_policy: partial`. The helper continues with the next recording and returns 3 at the end. Do not pass that session to clinical documentation. Resume the run, or review each gap against the audio.
+- `docker stop` and Ctrl-C end the worker, remove temporary audio and mark the run failed. After a power loss or `docker kill`, resume the same run to clear leftovers, or handle the directory under the retention process.
 - A mismatched waveform requires a new output directory. Damaged checkpoints fail closed. Use a new tag and retain the failed run for authorized diagnosis.
 - To roll back, select the previously validated image using `PX_IMAGE` and a fresh tag. No external service or original ASR data needs modification.
 

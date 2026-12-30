@@ -51,15 +51,22 @@ The return value is a JSON-compatible `TranscriptionResult`. Importing the packa
 
 | Field | Meaning |
 |---|---|
-| `status` | `transcribed` or `no_speech`. Silence returns an empty segment list and empty text. |
+| `status` | `transcribed`, `partial` or `no_speech`. Silence returns an empty segment list and empty text. |
 | `text` | Complete transcript with a single space between source windows |
 | `segments` | Ordered records containing `chunk_id`, `text`, `start` and `end` in seconds, exact `start_sample` and `end_sample`, and optional language evidence |
+| `failed_intervals` | Windows without usable text. Always empty under the default policy |
 | `audio` and `duration_seconds` | Normalized waveform fingerprint, sample format, count and original duration |
 | `language` and `languages` | Single agreed language or null, and distinct accepted window labels. Disabled by default. |
 | `revision` and `provenance` | Snapshot, package, device, decoding, VAD and batch settings, retries and optional language detector revision |
 | `review_flags` | Forced cuts that need listening checks. Later stages add marker, timing and speaker flags. |
 
 The window end is exclusive. Word timing and speaker labels come from the downstream stages. No file is written by `transcribe`. Use a context manager or call `model.close()`. Calls on one handle are serial. Concurrent or reentrant calls fail with a busy error. Repeated close calls are safe. The handle releases its own references. Process isolation in the full runner remains preferable for enforcing GPU stage boundaries.
+
+### Windows without usable text
+
+`transcribe` raises on the first window with empty text, a reached token limit or non-finite scores. To keep the remaining text, load the model with a profile that sets `failure_policy: partial`, for example `config=px.Settings(failure_policy="partial")`. The result then has `status` set to `partial` and one entry per gap in `failed_intervals`, with `chunk_id`, bounds in seconds and samples, and `reason`. Nothing is written to disk. A call without any usable text still raises.
+
+`run_pipeline(..., transcription=result)` accepts a partial result only with the same policy, and the session stays `incomplete`. `load_chunks` rejects a partial source unless `allow_partial=True`, because a plain chunk list cannot carry the gaps.
 
 ## Continue without decoding a second time
 
@@ -101,6 +108,7 @@ A window shorter than one second, silence or a score below 0.5 yields no languag
 | Symptom | Check |
 |---|---|
 | Missing files or digest failure | Run `parrotletx verify --asr-dir ~/parrotlet/model parrotlet` and confirm the snapshot revision. Keep the original intact. |
+| Not enough free memory | The loaded profile sets `asr_min_free_gpu_gib` or `asr_min_free_ram_gib`. Free the resource or adjust the profile. Both are off by default in Python. |
 | CUDA unavailable | Check the driver, GPU access inside the container and installed torch build. CPU inference with the full model requires substantial RAM. |
 | Non-finite output, token cap or empty active window | The call raises an exception. Verify precision and use a shorter window profile for a separate run. |
 | Model is busy or closed | Finish the previous call or reopen a closed model. Keep one GPU owner per device. |

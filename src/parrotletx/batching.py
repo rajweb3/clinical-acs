@@ -3,10 +3,27 @@
 import gc
 import sys
 
-from .schema import RATE, Chunk
+from .errors import WindowFailure
+from .schema import RATE, Chunk, FailedWindow
 
 
-def transcribe_windows(audio, windows, asr, batch_size=1, *, retries=None, progress_callback=None):
+def transcribe_windows(
+    audio,
+    windows,
+    asr,
+    batch_size=1,
+    *,
+    retries=None,
+    progress_callback=None,
+    failures=None,
+    store=None,
+):
+    """Return one chunk per window, in order.
+
+    By default the first window without usable text raises. Pass a list as failures to
+    record such windows there and continue. A result without any text always raises.
+    An optional store loads finished windows and saves each new one as it completes.
+    """
     if type(batch_size) is not int or not 1 <= batch_size <= asr.max_batch_size:
         raise ValueError("Batch size exceeds the provider capability")
     previous = 0
@@ -15,36 +32,74 @@ def transcribe_windows(audio, windows, asr, batch_size=1, *, retries=None, progr
             raise ValueError("Invalid or overlapping window")
         previous = span.end
 
-    def dispatch(items):
+    items = [(f"c{i:03}", s) for i, s in enumerate(windows, 1)]
+    done = {}
+    failed = {}
+
+    def dispatch(batch):
+        reasons = {}
+        exhausted = False
         try:
-            outputs = asr.transcribe_batch({k: audio[s.start : s.end] for k, s in items})
+            outputs = asr.transcribe_batch({k: audio[s.start : s.end] for k, s in batch})
+        except WindowFailure as exc:
+            outputs, reasons = exc.completed, dict(exc.failures)
+        except FloatingPointError:
+            # Generation stops for the whole batch, so no window has a result yet.
+            if failures is None:
+                raise
+            outputs, reasons = {}, {k: "non_finite_scores" for k, _ in batch}
         except RuntimeError as exc:
             torch = sys.modules.get("torch")
-            if len(items) == 1 or torch is None or not isinstance(exc, torch.cuda.OutOfMemoryError):
+            if len(batch) == 1 or torch is None or not isinstance(exc, torch.cuda.OutOfMemoryError):
                 raise
-        else:
-            if set(dict(items)) != set(outputs):
-                raise ValueError("ASR returned missing or unexpected IDs")
-            chunks = []
-            for key, span in items:
-                if not isinstance(outputs[key], str) or not outputs[key].strip():
-                    raise ValueError("Missing transcript for an active speech window")
-                chunks.append(Chunk(key, span, outputs[key]))
-            return chunks
-        # The exception traceback must be released before clearing CUDA blocks.
-        if retries is not None:
-            retries.append(dict(first=items[0][0], batch_size=len(items)))
-        gc.collect()
-        torch.cuda.empty_cache()
-        mid = len(items) // 2
-        return dispatch(items[:mid]) + dispatch(items[mid:])
+            exhausted = True
+        if exhausted:
+            # The exception traceback must be released before clearing CUDA blocks.
+            if retries is not None:
+                retries.append(dict(first=batch[0][0], batch_size=len(batch)))
+            gc.collect()
+            torch.cuda.empty_cache()
+            mid = len(batch) // 2
+            dispatch(batch[:mid])
+            dispatch(batch[mid:])
+            return
+        if sorted([*outputs, *reasons]) != sorted(k for k, _ in batch):
+            raise ValueError("ASR returned missing or unexpected IDs")
+        for key, span in batch:
+            if key in reasons:
+                continue
+            if not isinstance(outputs[key], str):
+                raise ValueError("ASR returned a result that is not text")
+            if not outputs[key].strip():
+                reasons[key] = "empty_transcript"
+                continue
+            done[key] = Chunk(key, span, outputs[key])
+            if store is not None:
+                store.save(done[key], len(batch))
+        if not reasons:
+            return
+        if failures is None:
+            raise WindowFailure(reasons)
+        for key, span in batch:
+            if key not in reasons:
+                continue
+            if len(batch) > 1:
+                # Separate the failing window from its neighbors once before recording it.
+                dispatch([(key, span)])
+            else:
+                failed[key] = FailedWindow(key, span, reasons[key])
 
-    items = [(f"c{i:03}", s) for i, s in enumerate(windows, 1)]
-    chunks = []
-    for i in range(0, len(items), batch_size):
-        chunks.extend(dispatch(items[i : i + batch_size]))
+    if store is not None:
+        done.update({k: c for k, s in items if (c := store.load(k, s)) is not None})
+    pending = [item for item in items if item[0] not in done]
+    for i in range(0, len(pending), batch_size):
+        dispatch(pending[i : i + batch_size])
         if progress_callback is not None:
-            progress_callback(len(chunks) / len(items))
-    if not items and progress_callback is not None:
+            progress_callback((len(done) + len(failed)) / len(items))
+    if not pending and progress_callback is not None:
         progress_callback(1.0)
-    return chunks
+    if failed and not done:
+        raise WindowFailure({k: f.reason for k, f in failed.items()})
+    if failures is not None:
+        failures.extend(failed[k] for k, _ in items if k in failed)
+    return [done[k] for k, _ in items if k in done]

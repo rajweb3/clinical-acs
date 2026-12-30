@@ -1,6 +1,6 @@
 # ParrotletX
 
-**Offline speech pipeline for Conversation Harness · 0.3.0 · Release candidate**
+**Offline speech pipeline for Conversation Harness · 0.3.1 · Release candidate**
 
 Turn a consultation recording into a reviewable session. Start from audio or replay saved ASR chunks against the original recording. Text is preserved when word timing or speaker identity cannot be resolved. Every session requires clinician review. Clinical notes and speaker roles are outside this package.
 
@@ -20,7 +20,7 @@ with px.load_model("~/parrotlet/model") as model:
 print(result["status"], len(result["segments"]))
 ```
 
-After building the 0.3.0 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
+After building the 0.3.1 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
 
 The full text is in `result["text"]`. Read [the Python API guide](docs/ASR_API.md) for installation, model IDs, batching, optional language detection and passing a result directly into `run_pipeline`. See [the runnable example](examples/reuse_model.py) for timing two recordings without printing transcripts.
 
@@ -35,7 +35,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[test]' scipy
 python -m unittest discover -s tests -v
-parrotletx doctor
+parrotletx doctor --device cpu
 ```
 
 Core tests skip optional model libraries when unavailable. The [model-enabled tests](docs/TESTING.md) include actual neural-network inference on small tensors. The checked-in [runtime lock](deploy/runtime.lock) is for a Linux x86-64 GPU image. Do not install that lock on a Mac.
@@ -63,6 +63,8 @@ parrotletx run ~/parrotlet/sambhu1.wav --config configs/t4.yaml \
   --asr-dir ~/parrotlet/model --out runs/first
 ```
 
+Each recognized window is saved as soon as it finishes. If a run stops, repeat the command with `--resume` to continue at the first missing window. By default, a window without usable text stops the run. For a recording that must be reviewed despite a gap, use `--failure-policy partial`. See [failed windows](#failed-windows).
+
 Use `--chunks FILE` to skip recognition, `--languages kn en` for a provisioned Kannada and English pair, `--no-diarize` for alignment alone and `--resume` on the same directory for compatible completed stages. `--vad energy` reproduces the historical segmentation control. Use batch size one for the baseline. Run one GPU job at a time.
 
 ### Full pipeline in Python
@@ -82,18 +84,28 @@ The main guard is required for spawned workers. The package also exposes individ
 
 | File | How to use it |
 |---|---|
-| `state.json` | Consume a session only after status is `complete`. The session digest is computed over canonical JSON. |
+| `state.json` | Consume a session only after status is `complete`. `incomplete` means that some speech has no text. The session digest is computed over canonical JSON. |
 | `session.json` | Versioned transcript, words, turns, speaker evidence, review flags and model provenance |
-| `transcript.txt` | UTF-8 chunk text, joined with a single space and followed by one newline |
+| `transcript.txt` | UTF-8 chunk text, joined with a single space and followed by one newline. Written only for a complete run |
+| `transcript.partial.txt` | Replaces `transcript.txt` in an incomplete run. Each gap is marked with its time and reason |
 | `benchmark.json` | Counts, timing, checkpoint reuse, retries and GPU peaks when available |
-| `run.json` and stage JSON | Private restart data. Treat these files as sensitive. |
+| `run.json`, stage JSON and `asr-windows/` | Private restart data. Treat these files as sensitive. Saved windows are removed once recognition is complete. |
 
 Use `parrotletx check-run DIR` or `read_verified_run(DIR)` on a finished run to check the completion flag, session digest, recording identity in the manifest, session IDs, summary and text export. Keep the hidden lock file with the run. Verification checks internal consistency only.
+
+### Failed windows
+
+| `failure_policy` | A window has no usable text | Use |
+|---|---|---|
+| `strict` (default) | The run fails and finished windows are kept for `--resume` | Benchmarks and routine runs |
+| `partial` | The run finishes as `incomplete`, lists the interval in `failed_intervals` and exits with status 3 | Review of a recording that cannot otherwise finish |
+
+The reasons are `empty_transcript`, `token_limit` and `non_finite_scores`. A run with no text at all always fails. An incomplete session sets `finalization_blocked`, and `check-run` and `read_verified_run` reject it. `check-run --allow-incomplete` verifies it for review only. Resume retries the failed windows, and the run becomes complete only when every window has text. Replaying an incomplete session keeps its gaps.
 
 Use one private directory per recording and experiment. Concurrent writes to the same directory are rejected. A failed job can be retried with `--resume`. A cached stage is excluded from fresh speed claims. Never publish a run directory.
 
 ## Engineering guide
 
-[Project history](docs/PROJECT_CONTEXT.md) · [Design](docs/ARCHITECTURE.md) · [Source review](docs/REFERENCE_REVIEW.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md) · [Model specifications](docs/MODEL_SPECIFICATIONS.md) · [Testing](docs/TESTING.md) · [Acceptance criteria](docs/ACCEPTANCE_CRITERIA.md) · [Security](SECURITY.md)
+[Project history](docs/PROJECT_CONTEXT.md) · [Design](docs/ARCHITECTURE.md) · [Source review](docs/REFERENCE_REVIEW.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md) · [Model specifications](docs/MODEL_SPECIFICATIONS.md) · [Testing](docs/TESTING.md) · [Acceptance criteria](docs/ACCEPTANCE_CRITERIA.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 See [NOTICE.txt](NOTICE.txt) and [the applicable third-party license](LICENSE-BSD-2-Clause.txt). Model assets have separate terms. This repository contains no model weights, consultation audio or transcript files.

@@ -1,6 +1,6 @@
 # ParrotletX | Speech pipeline for Conversation Harness
 
-**Architecture v0.5 • 30 December 2026 • Implementation 0.3.0**
+**Architecture v0.6 • 30 December 2026 • Implementation 0.3.1**
 
 The output is a transcript that a reviewer can play back by speaker turn and, where the audio supports it, by word. Parrotlet supplies the text. Separate components locate the words in the recording and estimate who spoke them. A speaker label identifies a voice within one recording. Doctor and patient roles stay unknown until separately verified.
 
@@ -52,6 +52,7 @@ The Python package lives in `src/parrotletx/`. The command line calls the same r
 | `asr/native.py`, `asr/parrotlet.py`, `batching.py` | Native tensor generation, caller-owned single-model wrapper and ID-preserving scheduling | Add a provider with a declared batch limit |
 | `alignment/router.py`, `alignment/multilingual.py` | Choose a primary vocabulary and retry eligible gaps within validated boundaries | Add a compatible mixed-script provider |
 | `pipeline.py`, `workers.py`, `storage.py` | Stage isolation, private files, keyed checkpoints, per-run lock and measured retries | Extend the stage graph with independent outputs |
+| `errors.py`, `resources.py`, `provenance.py` | Safe messages and failure reasons, independent memory and GPU checks, and the origin of the transcript | Add a reason code, a capacity check or a source format |
 | `providers.py`, `models.py`, `config.py` | Configuration checks, approved factories, revision and file verification | Register versioned local providers |
 | `session.py`, `evaluation.py` | Versioned session export, reference scoring and paired comparison | Add evaluation slices or downstream exporters |
 | `alignment/wav2vec2.py` and `alignment/ctc.py` | Generate acoustic scores, find a constrained token path and compute word intervals | Replace the model or supply an entirely different aligner |
@@ -96,8 +97,21 @@ The executable defaults live in [configs/t4.yaml](../configs/t4.yaml). Explicit 
 1. Decode once to a canonical mono waveform at 16,000 samples per second. Use integer half-open intervals `[start_sample, end_sample)` throughout. Derive seconds for playback. Preserve the source duration including leading and trailing silence.
 2. Detect speech with Silero on CPU. Pad speech edges, union overlapping padding and merge nearby spans into contiguous slices of the original WAV. Retain internal pauses. Skip long silent gaps between windows. For a silent file return `no_speech` and no fabricated text.
 3. Prefer a pause near 25 seconds. If speech continues, choose a low-energy boundary before the 28-second cap, flag the forced cut and check boundary words. Count padding in the cap. Keep unique ownership of source audio at adjoining cuts. Reject oversize windows before inference. [Eka Care documents a 30-second limit and silent truncation](https://huggingface.co/ekacare/parrotlet-a-2.5-pro).
-4. Preserve the working BF16 decoder settings from the EC2 tests. FP16 produced non-finite logits and empty output on both supplied debug clips. Fail the ASR stage on empty active windows, generation limits or non-finite scores. Resume at the last successful stage.
+4. Preserve the working BF16 decoder settings from the EC2 tests. FP16 produced non-finite logits and empty output on both supplied debug clips. Under the default `strict` policy, fail the ASR stage on empty active windows, generation limits or non-finite scores. Resume at the first window without a saved result.
 5. Start at batch size one. The [published inference example](https://huggingface.co/ekacare/parrotlet-a-2.5-pro) accepts one waveform. A scheduler can group jobs, but real GPU batching requires a tested tensor path with correct padding, masks, per-item stop conditions and ordering. Only then test two windows together. If memory is insufficient, split the batch and record the retry. Report sequential calls as sequential.
+
+### Window checkpoints and failure policy
+
+The ASR worker writes one atomic file per finished window under `asr-windows/`. Each file holds the text, the sample interval and a digest. Its key is the ASR stage key, which covers the audio fingerprint, model lock, package and library versions, device, precision, batch size, token cap and the complete window plan. A file with another key is ignored. A file with the right key and a wrong digest stops the run. The files are removed once every window has text, because the stage file then holds the same data.
+
+| Event | `strict` | `partial` |
+|---|---|---|
+| Empty text, token limit or non-finite scores | Save the other windows of the batch, then fail | Retry the window alone if it was batched, then record a failed interval |
+| GPU memory exhausted with one window | Fail and keep saved windows | Same. Memory pressure is not a property of the audio |
+| Wrong IDs, missing model or damaged checkpoint | Fail | Fail |
+| No window has text | Fail | Fail |
+
+The policy is not part of the key because it does not change any text. A partial run can therefore be resumed as strict. A stage result with failed windows is never reused, so every resume retries them. `load_model(...).transcribe` applies the same policy in memory and writes nothing.
 
 ## 4. Word timing for multilingual conversations
 
@@ -154,6 +168,8 @@ Keep `conversation-harness/0.1` sessions intact as baselines. Use `conversation-
 | `words` | Word ID, chunk ID, original text range, text, nullable sample bounds, alignment status, score metadata, speaker evidence and overlap |
 | `speaker_turns`, `exclusive_turns` | Raw provider intervals and session-local speaker labels |
 | `utterances` | Ordered word references, speaker label if known, role and playback bounds when supported |
+| `failed_intervals`, `finalization_blocked` | Window ID, sample and second bounds and reason for each interval without text. Any entry sets `status` to `incomplete` and blocks finalization. `false` is not an approval |
+| `provenance.asr`, `provenance.settings_not_applied` | How the text was recognized, carried through replays, and the settings that did not apply. `origin` is `unrecorded` when the source never stored it |
 | `review_flags`, `clinician_review_required` | Preserve previous issues and add traceable timing, speaker and transcript issues. Keep review required. |
 
 Illustrative unresolved word record, showing how the UI can fall back to chunk playback. The field values illustrate the contract.
@@ -173,6 +189,8 @@ Illustrative unresolved word record, showing how the UI can fall back to chunk p
   "role": "unknown"
 }
 ```
+
+The fields from 0.3.1 are additive. Sources without them are read as before. Utterances never join across a failed interval. Consumers must treat `incomplete` as unfinished even when they display its text.
 
 Use zero-based, end-exclusive Unicode code point offsets within the original chunk. Keep raw text, alignment, diarization and joined results as separate versioned artifacts. Key each stage by the input fingerprints, configuration and model revision. Changing a diarizer invalidates speaker assignment and display turns. Changing VAD invalidates windows, ASR, timing and derived turns. The full-WAV diarization output remains reusable.
 

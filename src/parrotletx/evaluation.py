@@ -79,6 +79,7 @@ def evaluate(session, reference):
     ref, hyp = _normalized(a), _normalized(b)
     words = session["words"]
     result = {
+        "failed_windows": len(session.get("failed_intervals") or []),
         "strict_wer": _rate(a.split(), b.split()),
         "normalized_wer": _rate(ref, hyp),
         "normalized_cer": _rate("".join(ref), "".join(hyp)),
@@ -159,6 +160,8 @@ def compare(a, b):
         return [t for t in s["transcript"].split() if any(c.isnumeric() for c in t)]
 
     return {
+        # Text inside a failed window is missing, so these runs cannot be benchmarked.
+        "failed_windows": [len(s.get("failed_intervals") or []) for s in (a, b)],
         "same_windows": same,
         "identical_text": a["transcript"] == b["transcript"],
         "changed_chunks": sum(

@@ -27,6 +27,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .word.active,.word:hover{background:#163e44;color:white}
 .speaker{display:inline-block;color:#46636b;font-size:12px;margin:0 5px 0 0;font-weight:650}
 .summary{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+.gap{background:#fdecea;border:2px solid #b3261e;color:#6b1410}.gap .seek{background:#b3261e}
 summary{cursor:pointer;font-size:14px}details{margin-top:12px}pre{white-space:pre-wrap;word-break:break-word;font:inherit}
 </style>
 <header><div><strong>ParrotletX</strong><small>Private review · Offline</small></div></header>
@@ -73,6 +74,12 @@ function render(data){
   if(data.schema!=="conversation-harness/0.2")throw Error();
   const info=data.summary;
   byId("counts").textContent=stamp(data.duration_seconds)+" duration  ·  "+info.timed+" / "+info.words+" timed  ·  "+info.assigned+" speaker assignments  ·  "+info.speakers+" voices";
+  const failed=data.failed_intervals||[];
+  if(failed.length||data.status==="incomplete"){
+    const warning=el("section","Incomplete transcript. "+failed.length+" interval(s) could not be transcribed. Do not finalize this session.","gap");
+    warning.setAttribute("role","alert");
+    content.append(warning);
+  }
   const words=new Map();
   for(const w of data.words){
     if(!words.has(w.chunk_id))words.set(w.chunk_id,[]);
@@ -82,7 +89,16 @@ function render(data){
   flags.append(el("summary","Review flags ("+data.review_flags.length+")"));
   for(const flag of data.review_flags)flags.append(el("div",[flag.word_id||flag.chunk_id,flag.issue].filter(Boolean).join(" · "),"meta"));
   content.append(flags);
-  for(const c of data.chunks){
+  // Show each gap where it happened, between the chunks around it.
+  const rows=data.chunks.concat(failed).sort((a,b)=>a.start_sample-b.start_sample);
+  for(const c of rows){
+    if(c.reason){
+      const gap=el("section","","gap"),play=el("button","▶  "+stamp(c.start_seconds)+" – "+stamp(c.end_seconds),"seek meta");
+      play.onclick=()=>seek(c,0,"Playing untranscribed interval "+c.chunk_id,play);
+      gap.append(play,el("span","Not transcribed · "+c.chunk_id+" · "+c.reason,"meta"));
+      content.append(gap);
+      continue;
+    }
     const block=el("section",""),head=el("div","","summary");
     const jump=el("button","▶  "+stamp(c.start_seconds)+" – "+stamp(c.end_seconds),"seek meta");
     jump.onclick=()=>seek(c,0,"Playing "+c.chunk_id,jump);

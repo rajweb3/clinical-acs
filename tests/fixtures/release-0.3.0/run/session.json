@@ -1,0 +1,232 @@
+{
+  "schema": "conversation-harness/0.2",
+  "session_id": "d8f854ab-2960-4165-9f06-407ec45db098",
+  "status": "review_required",
+  "source": "replay",
+  "duration_seconds": 1.0,
+  "timing": "chunk",
+  "clinician_review_required": true,
+  "audio": {
+    "sha256": "08ecf64a26c6fba99e155a9587e13fd5858fbad912c8e906de59593957b75987",
+    "sample_rate": 16000,
+    "samples": 16000,
+    "channels": 1,
+    "file_sha256": "86a8e022baf702dc7df3d9bf1d0b9c03096bf43eb41b91855818dc890b019599"
+  },
+  "provenance": {
+    "package": "0.3.0",
+    "runtime": {
+      "torch": "2.9.1",
+      "transformers": "4.57.3",
+      "torchaudio": "2.9.1",
+      "pyannote.audio": null,
+      "silero-vad": "6.2.0",
+      "numpy": "2.2.6"
+    },
+    "settings": {
+      "device": "cpu",
+      "languages": [
+        "hi",
+        "en"
+      ],
+      "batch_size": 1,
+      "max_tokens": 256,
+      "precision": "bfloat16",
+      "vad": "silero",
+      "asr": "parrotlet",
+      "alignment": "none",
+      "diarization": "none",
+      "num_speakers": null,
+      "target_seconds": 25,
+      "limit_seconds": 28,
+      "padding_ms": 0,
+      "merge_gap_ms": 0,
+      "turn_gap_ms": 1000,
+      "min_token_score": 0.1,
+      "min_coverage": 0.6,
+      "min_margin": 0.2,
+      "worker_timeout": 1800
+    },
+    "models": {},
+    "registry_revision": null,
+    "join_rule": "single_space",
+    "replay_sha256": "e5a126a66ebf3277ee383ebf5f4b5073dc0bbb244b225328109ce32450b86893",
+    "original_revision": "520dad753507b5480cccb3d5f6709c05fc5b2485"
+  },
+  "speech_regions": null,
+  "chunks": [
+    {
+      "chunk_id": "c001",
+      "text": "one <is>",
+      "status": "complete",
+      "start_sample": 0,
+      "end_sample": 4000,
+      "start_seconds": 0.0,
+      "end_seconds": 0.25
+    },
+    {
+      "chunk_id": "c002",
+      "text": "two.",
+      "status": "complete",
+      "start_sample": 12000,
+      "end_sample": 16000,
+      "start_seconds": 0.75,
+      "end_seconds": 1.0
+    }
+  ],
+  "transcript": "one <is> two.",
+  "words": [
+    {
+      "word_id": "c001-w001",
+      "chunk_id": "c001",
+      "text": "one",
+      "char_range": [
+        0,
+        3
+      ],
+      "alignment_status": "disabled",
+      "alignment_score": null,
+      "alignment_model": null,
+      "score_type": null,
+      "speaker_id": null,
+      "speaker_reason": "untimed",
+      "role": "unknown",
+      "overlap": null,
+      "coverage": 0,
+      "margin": 0.0,
+      "start_sample": null,
+      "end_sample": null,
+      "start_seconds": null,
+      "end_seconds": null
+    },
+    {
+      "word_id": "c001-w002",
+      "chunk_id": "c001",
+      "text": "<is>",
+      "char_range": [
+        4,
+        8
+      ],
+      "alignment_status": "marker",
+      "alignment_score": null,
+      "alignment_model": null,
+      "score_type": null,
+      "speaker_id": null,
+      "speaker_reason": "untimed",
+      "role": "unknown",
+      "overlap": null,
+      "coverage": 0,
+      "margin": 0.0,
+      "start_sample": null,
+      "end_sample": null,
+      "start_seconds": null,
+      "end_seconds": null
+    },
+    {
+      "word_id": "c002-w001",
+      "chunk_id": "c002",
+      "text": "two.",
+      "char_range": [
+        0,
+        4
+      ],
+      "alignment_status": "disabled",
+      "alignment_score": null,
+      "alignment_model": null,
+      "score_type": null,
+      "speaker_id": null,
+      "speaker_reason": "untimed",
+      "role": "unknown",
+      "overlap": null,
+      "coverage": 0,
+      "margin": 0.0,
+      "start_sample": null,
+      "end_sample": null,
+      "start_seconds": null,
+      "end_seconds": null
+    }
+  ],
+  "speaker_turns": [],
+  "exclusive_turns": null,
+  "utterances": [
+    {
+      "speaker_id": null,
+      "role": "unknown",
+      "word_ids": [
+        "c001-w001"
+      ],
+      "text": "one",
+      "start_sample": null,
+      "end_sample": null,
+      "start_seconds": null,
+      "end_seconds": null
+    },
+    {
+      "speaker_id": null,
+      "role": "unknown",
+      "word_ids": [
+        "c001-w002"
+      ],
+      "text": "<is>",
+      "start_sample": null,
+      "end_sample": null,
+      "start_seconds": null,
+      "end_seconds": null
+    },
+    {
+      "speaker_id": null,
+      "role": "unknown",
+      "word_ids": [
+        "c002-w001"
+      ],
+      "text": "two.",
+      "start_sample": null,
+      "end_sample": null,
+      "start_seconds": null,
+      "end_seconds": null
+    }
+  ],
+  "review_flags": [
+    {
+      "issue": "diarization_disabled"
+    },
+    {
+      "issue": "alignment_disabled"
+    },
+    {
+      "word_id": "c001-w001",
+      "chunk_id": "c001",
+      "issue": "disabled"
+    },
+    {
+      "word_id": "c001-w002",
+      "chunk_id": "c001",
+      "issue": "marker"
+    },
+    {
+      "chunk_id": "c001",
+      "issue": "possible ASR marker",
+      "marker": "<is>",
+      "char_range": [
+        4,
+        8
+      ]
+    },
+    {
+      "word_id": "c002-w001",
+      "chunk_id": "c002",
+      "issue": "disabled"
+    }
+  ],
+  "documents": [],
+  "summary": {
+    "words": 3,
+    "timed": 0,
+    "assigned": 0,
+    "alignment_counts": {
+      "disabled": 2,
+      "marker": 1
+    },
+    "speakers": 0
+  }
+}

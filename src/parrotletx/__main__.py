@@ -4,14 +4,21 @@ import argparse
 import json
 import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from . import load_audio, load_chunks
 from .config import Settings
+from .errors import explain
 from .models import LOCK, fetch, verify
 from .pipeline import run_pipeline, software
+from .resources import survey
 from .schema import RATE
 from .storage import read, read_verified_run
+from .transcribe import parse_failed
+
+# Exit status of a finished run that still has failed intervals.
+INCOMPLETE = 3
 
 
 def parser():
@@ -26,8 +33,9 @@ def parser():
     p = subs.add_parser("inspect", help="Check audio and optional transcript bounds")
     p.add_argument("audio")
     p.add_argument("chunks", nargs="?")
-    p = subs.add_parser("doctor", help="Show local runtime and model footprint")
+    p = subs.add_parser("doctor", help="Check runtime, GPU and host memory for a profile")
     profile(p)
+    p.add_argument("--device", choices=["cuda", "cpu"])
     for action in ["verify", "fetch"]:
         p = subs.add_parser(
             action,
@@ -50,6 +58,11 @@ def parser():
     p.add_argument("--batch-size", type=int)
     p.add_argument("--num-speakers", type=int)
     p.add_argument("--vad", choices=["energy", "silero"])
+    p.add_argument(
+        "--failure-policy",
+        choices=["strict", "partial"],
+        help="partial records windows without usable text and leaves the run incomplete",
+    )
     p.add_argument("--no-align", action="store_const", const="none", dest="alignment")
     p.add_argument("--no-diarize", action="store_const", const="none", dest="diarization")
     p = subs.add_parser("evaluate", help="Score a session against human reference JSON")
@@ -57,6 +70,11 @@ def parser():
     p.add_argument("reference")
     p = subs.add_parser("check-run", help="Verify completed session and text export")
     p.add_argument("folder", type=Path)
+    p.add_argument(
+        "--allow-incomplete",
+        action="store_true",
+        help="Verify a run with failed intervals for review. It still cannot be finalized",
+    )
     p = subs.add_parser("compare", help="Compare paired sessions on the same recording")
     p.add_argument("first")
     p.add_argument("second")
@@ -66,19 +84,23 @@ def parser():
 def execute(args):
     if args.command == "inspect":
         audio = load_audio(args.audio)
-        chunks = load_chunks(args.chunks, len(audio)) if args.chunks else []
+        chunks = load_chunks(args.chunks, len(audio), allow_partial=True) if args.chunks else []
         return {
             "audio_seconds": len(audio) / RATE,
             "chunks": len(chunks),
             "covered_seconds": sum(c.span.end - c.span.start for c in chunks) / RATE,
             "markers": sum(c.text.count("<is>") for c in chunks),
             "over_30s": sum(c.span.end - c.span.start > 30 * RATE for c in chunks),
+            "failed_intervals": len(parse_failed(read(args.chunks))) if args.chunks else 0,
             "check": "bounds_only",
         }
     if args.command == "check-run":
-        session = read_verified_run(args.folder)
+        session = read_verified_run(args.folder, allow_incomplete=args.allow_incomplete)
+        failed = len(session.get("failed_intervals") or [])
         return {
             "verified": True,
+            "complete": not failed,
+            "failed_intervals": failed,
             "words": len(session["words"]),
             "clinician_review_required": session["clinician_review_required"],
         }
@@ -110,7 +132,14 @@ def execute(args):
                 report.update(
                     gpu=torch.cuda.get_device_name(), free_vram_bytes=torch.cuda.mem_get_info()[0]
                 )
-        return report
+            measured, problems = survey(cfg)
+        else:
+            measured, problems = survey(replace(cfg, device="cpu"))
+            if cfg.device == "cuda":
+                problems.append("PyTorch is not installed. Use --device cpu for replay only")
+        if not report["ffmpeg"]:
+            problems.append("FFmpeg is not installed")
+        return {**report, **measured, "ready": not problems, "problems": problems}
     if args.command == "fetch":
         fetch(cfg, args.assets)
         return {"verified": args.assets}
@@ -133,20 +162,19 @@ def main():
         argv.insert(0, "inspect")
     args = parser().parse_args(argv)
     try:
-        print(json.dumps(execute(args), ensure_ascii=False, allow_nan=False, indent=2))
+        report = execute(args)
+        print(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
     except Exception as exc:
         # Avoid printing library exceptions with paths, private text or tokens.
-        if type(exc) in (RuntimeError, ValueError) and exc.__traceback__:
-            import traceback
-
-            frame = traceback.extract_tb(exc.__traceback__)[-1]
-            if "parrotletx" in frame.filename:
-                print(str(exc), file=sys.stderr)
+        message = explain(exc) or "Check input, models, profile and run directory"
         print(
-            f"{args.command} failed ({type(exc).__name__}). Check input, models, profile and run directory.",
-            file=sys.stderr,
+            f"{args.command} failed ({type(exc).__name__}). {message.rstrip('.')}.", file=sys.stderr
         )
         raise SystemExit(1) from None
+    if args.command == "doctor" and not report["ready"]:
+        raise SystemExit(1)
+    if args.command == "run" and report["status"] == "incomplete":
+        raise SystemExit(INCOMPLETE)
 
 
 if __name__ == "__main__":

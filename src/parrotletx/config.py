@@ -41,6 +41,9 @@ class Settings:
     min_margin: float = 0.2
     worker_timeout: int = 1800
     asr_dir: str | None = None
+    failure_policy: str = "strict"
+    asr_min_free_gpu_gib: float | None = None
+    asr_min_free_ram_gib: float | None = None
 
     def __post_init__(self):
         if not isinstance(self.languages, (tuple, list)) or any(
@@ -67,6 +70,11 @@ class Settings:
                 not isinstance(v, str) or not v
             ):
                 raise ValueError(f"Invalid string setting {field.name}")
+            if field.name.startswith("asr_min_free_") and v is not None:
+                if type(v) not in (int, float) or not 0 <= v <= 1024:
+                    raise ValueError(f"Invalid memory requirement {field.name}")
+        if self.failure_policy not in {"strict", "partial"}:
+            raise ValueError("Use failure_policy strict or partial")
         if self.device not in {"cpu", "cuda"} or self.precision not in {"bfloat16", "float32"}:
             raise ValueError("Use cpu or cuda with bfloat16 or float32")
         if max(self.padding_ms, self.turn_gap_ms, self.merge_gap_ms) > 30000:

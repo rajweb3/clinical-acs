@@ -1,6 +1,7 @@
 """Restartable full recording and frozen transcript workflows."""
 
 import hashlib
+import shutil
 import uuid
 from dataclasses import asdict
 from importlib.metadata import PackageNotFoundError, version
@@ -15,12 +16,13 @@ from .attribution import assign_word_speakers
 from .audio import load_audio
 from .config import Settings
 from .models import LOCK
-from .schema import RATE, Chunk, Span, Timeline, Turn, Word
-from .session import make_session
-from .storage import Checkpoints, digest, locked, read, write
-from .transcribe import parse_chunks
+from .provenance import ASR_SETTINGS, recognized, replayed
+from .schema import RATE, Chunk, FailedWindow, Span, Timeline, Turn, Word
+from .session import make_session, partial_text
+from .storage import WINDOWS, Checkpoints, digest, discard_leftovers, locked, read, write
+from .transcribe import parse_chunks, parse_failed
 from .version import __version__
-from .workers import isolated
+from .workers import isolated, stoppable
 
 
 def software():
@@ -50,7 +52,11 @@ def run_pipeline(
     registry=None,
     registry_revision=None,
 ):
-    """Run one consultation. Custom factories must be importable, pickleable and versioned."""
+    """Run one consultation. Custom factories must be importable, pickleable and versioned.
+
+    With failure_policy strict, a window without usable text raises. Finished windows are
+    kept for resume. With partial, the run ends as incomplete and lists failed intervals.
+    """
     if chunks_path is not None and transcription is not None:
         raise ValueError("Provide either chunks_path or transcription")
     if transcription is not None and (
@@ -71,12 +77,13 @@ def run_pipeline(
         raise ValueError("No registered factory for the requested provider")
     folder = Path(output)
     started = perf_counter()
-    with locked(folder):
+    with stoppable(), locked(folder):
         manifest = folder / "run.json"
         if not resume and any(p.name != ".lock" for p in folder.iterdir()):
             raise FileExistsError("Choose an empty run directory or use --resume")
         if resume and not manifest.is_file():
             raise ValueError("No existing run to resume")
+        discard_leftovers(folder)
         original_file = Path(input_path)
         before = original_file.stat()
         audio = load_audio(original_file)
@@ -111,10 +118,11 @@ def run_pipeline(
         runtime = software()
         used = {}
         flags = []
+        failed = []
         regions = None
         with TemporaryDirectory(dir=folder, prefix=".worker-") as tmp:
 
-            def stage(name, inputs, keys, assets=()):
+            def stage(name, inputs, keys, assets=(), **options):
                 if getattr(cfg, name) in registry:
                     assets = ()
                 for key in assets:
@@ -129,18 +137,29 @@ def run_pipeline(
                     config={k: public[k] for k in keys},
                     models=[LOCK[k] for k in assets],
                 )
+                key = digest(spec)
+                # Every setting that can change text is in the key. The failure policy only
+                # decides what happens after a window fails, so it can change on resume.
+                checkpoint = (str(folder / WINDOWS), key) if name == "asr" else None
 
                 def execute():
                     path = Path(tmp) / "audio.npy"
                     if not path.exists():
                         np.save(path, audio, allow_pickle=False)
-                    return isolated(name, cfg, tmp, inputs, assets, registry)
+                    return isolated(name, cfg, tmp, inputs, assets, registry, checkpoint)
 
-                return cache.stage(name, spec, execute)
+                return cache.stage(name, key, execute, **options)
 
             if replay:
                 original = read(chunks_path) if chunks_path is not None else transcription
-                chunks = parse_chunks(original, len(audio), audio_sha256=fingerprint)
+                chunks = parse_chunks(
+                    original,
+                    len(audio),
+                    audio_sha256=fingerprint,
+                    allow_partial=cfg.failure_policy == "partial",
+                )
+                failed = parse_failed(original)
+                asr = replayed(original)
                 if isinstance(original, dict):
                     original_sha = (original.get("audio") or {}).get("sha256")
                     flags.extend(original.get("review_flags", []))
@@ -168,14 +187,33 @@ def run_pipeline(
                     regions = [Span(**s) for s in plan["regions"]]
                 flags.extend({"issue": "forced_cut", "sample": s} for s in plan["forced_cuts"])
                 chunks = []
+                result = None
                 if plan["windows"]:
                     result = stage(
                         "asr",
                         plan["windows"],
                         ["asr", "batch_size", "max_tokens", "precision"],
                         ["parrotlet"],
+                        # A failed window is retried on resume, never served from cache.
+                        reusable=lambda data: not data["failed"],
                     )
-                    chunks = [Chunk(c["id"], Span(**c["span"]), c["text"]) for c in result]
+                    chunks = [
+                        Chunk(c["id"], Span(**c["span"]), c["text"]) for c in result["chunks"]
+                    ]
+                    failed = [
+                        FailedWindow(f["id"], Span(**f["span"]), f["reason"])
+                        for f in result["failed"]
+                    ]
+                    if not failed and (folder / WINDOWS).is_dir():
+                        # The stage file now holds all the text. Do not keep a second copy.
+                        shutil.rmtree(folder / WINDOWS)
+                stats = cache.report.get("asr", {})
+                asr = recognized(
+                    public,
+                    revision=registry_revision,
+                    result=result,
+                    retries=stats.get("original", stats).get("oom_retries", []),
+                )
             if chunks and cfg.alignment != "none":
                 rows = stage(
                     "alignment",
@@ -209,7 +247,12 @@ def run_pipeline(
             "models": used,
             "registry_revision": registry_revision,
             "join_rule": "single_space",
+            "asr": asr,
+            # Settings of stages that did not run. They do not describe this transcript.
+            "settings_not_applied": list(ASR_SETTINGS) if replay else [],
         }
+        # A replayed source already carries the flags of its own failed intervals.
+        flags.extend(f.flag() for f in failed if f.flag() not in flags)
         if replay:
             provenance["replay_sha256"] = digest(original)
             if isinstance(original, dict):
@@ -226,28 +269,44 @@ def run_pipeline(
             flags=flags,
             provenance=provenance,
             gap=cfg.turn_gap_ms * 16,
+            failed=failed,
         )
         session["audio"]["file_sha256"] = file_digest.hexdigest()
         duration = len(audio) / RATE
         elapsed = perf_counter() - started
-        cached = any(item["cached"] for item in cache.report.values())
+        cached = any(
+            item["cached"] or item.get("windows", {}).get("reused")
+            for item in cache.report.values()
+        )
         report = dict(
             uses_checkpoints=cached,
             session_id=run["session_id"],
             audio_duration_seconds=duration,
             wall_seconds=round(elapsed, 4),
             real_time_factor=round(elapsed / duration, 5),
-            speed_multiplier=None if cached else round(duration / elapsed, 3),
+            complete=not failed,
+            speed_multiplier=None if cached or failed else round(duration / elapsed, 3),
             stages=cache.report,
             summary=session["summary"],
             chunks=len(chunks),
             source=source,
         )
         write(folder / "benchmark.json", report)
-        write(folder / "transcript.txt", session["transcript"])
+        # A partial text never uses the name that consumers read as a full transcript.
+        exports = {"transcript.txt": session["transcript"]}
+        if failed:
+            exports = {"transcript.partial.txt": partial_text(session)}
+        for name in {"transcript.txt", "transcript.partial.txt"} - set(exports):
+            (folder / name).unlink(missing_ok=True)
+        for name, text in exports.items():
+            write(folder / name, text)
         write(folder / "session.json", session)
         write(
             marker,
-            dict(status="complete", session_id=run["session_id"], session_digest=digest(session)),
+            dict(
+                status="incomplete" if failed else "complete",
+                session_id=run["session_id"],
+                session_digest=digest(session),
+            ),
         )
         return session

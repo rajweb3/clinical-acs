@@ -11,7 +11,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("audio", nargs="+")
     parser.add_argument("--checkpoint", default="~/parrotlet/model")
-    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--config", help="YAML profile. Its precision, VAD and batch size apply")
+    parser.add_argument("--batch-size", type=int, help="Overrides the profile. Defaults to 1")
     parser.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
     parser.add_argument("--language-detection", action="store_true")
     parser.add_argument("--models", default="models")
@@ -21,8 +22,9 @@ def main():
     with px.load_model(
         args.checkpoint,
         device=args.device,
-        compute_type="bfloat16",
-        vad_method="silero",
+        config=args.config,
+        compute_type=None if args.config else "bfloat16",
+        vad_method=None if args.config else "silero",
         batch_size=args.batch_size,
         language_detection=args.language_detection,
         models=args.models,
@@ -39,6 +41,7 @@ def main():
                         "audio_seconds": result["duration_seconds"],
                         "processing_seconds": round(perf_counter() - start, 3),
                         "segments": len(result["segments"]),
+                        "failed_intervals": len(result["failed_intervals"]),
                         "characters": len(result["text"]),
                         "oom_retries": len(result["provenance"]["oom_retries"]),
                     }

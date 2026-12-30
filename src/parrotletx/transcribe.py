@@ -3,10 +3,11 @@
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 
 from .batching import transcribe_windows
-from .schema import RATE, Chunk, Span
+from .schema import RATE, Chunk, FailedWindow, Span
 from .vads import merge_chunks
 
 
@@ -16,9 +17,9 @@ def transcribe(audio, vad, asr, *, batch_size=1):
     return transcribe_windows(audio, windows, asr, batch_size)
 
 
-def load_chunks(path, length):
+def load_chunks(path, length, *, allow_partial=False):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return parse_chunks(data, length)
+    return parse_chunks(data, length, allow_partial=allow_partial)
 
 
 def _seconds(value):
@@ -48,7 +49,30 @@ def _bounds(row):
     return candidates[0]
 
 
-def parse_chunks(data, length, *, audio_sha256=None):
+def parse_failed(data):
+    """Read explicit failed intervals. Sources from before 0.3.1 never contain any."""
+    rows = (data.get("failed_intervals") or []) if isinstance(data, dict) else []
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("Expected a list of failed intervals")
+    result = []
+    for row in rows:
+        key, reason = row.get("chunk_id"), row.get("reason")
+        if not isinstance(key, str) or not key.strip() or len(key) > 128:
+            raise ValueError("Invalid failed interval ID")
+        if not isinstance(reason, str) or not re.fullmatch("[a-z][a-z0-9_]{0,63}", reason):
+            raise ValueError("Invalid failed interval reason")
+        result.append(FailedWindow(key, _bounds(row), reason))
+    return result
+
+
+def parse_chunks(data, length, *, audio_sha256=None, allow_partial=False):
+    """Read source chunks. A partial source is rejected unless the caller keeps its gaps."""
+    failed = parse_failed(data)
+    if failed and not allow_partial:
+        raise ValueError(
+            "Source has failed intervals. Use failure_policy partial to keep them, "
+            "or resume the original run"
+        )
     is_asr = isinstance(data, dict) and data.get("schema") == "parrotletx/asr/1"
     if isinstance(data, dict):
         audio = data.get("audio", {})
@@ -69,10 +93,13 @@ def parse_chunks(data, length, *, audio_sha256=None):
             if "chunks" in data or not audio.get("sha256"):
                 raise ValueError("Expected a single ASR segment list and recording fingerprint")
             rows = data.get("segments")
-            if data.get("status") != ("transcribed" if rows else "no_speech"):
+            expected = "partial" if failed else "transcribed" if rows else "no_speech"
+            if data.get("status") != expected or failed and not rows:
                 raise ValueError("ASR status and segment count disagree")
         else:
             rows = data.get("chunks")
+            if bool(failed) != (data.get("status") == "incomplete"):
+                raise ValueError("Session status and failed intervals disagree")
     else:
         rows = data
     if not isinstance(rows, list):
@@ -102,6 +129,13 @@ def parse_chunks(data, length, *, audio_sha256=None):
         result.append(Chunk(key, span, row["text"]))
     if is_asr and data.get("text") != " ".join(c.text for c in result):
         raise ValueError("ASR text and segments differ")
+    last = 0
+    for item in sorted([*result, *failed], key=lambda x: x.span):
+        if item.span.start < last or item.span.end > length:
+            raise ValueError("Failed interval overlaps a chunk or exceeds the recording")
+        last = item.span.end
+    if seen & {f.id for f in failed} or len({f.id for f in failed}) != len(failed):
+        raise ValueError("Duplicate failed interval ID")
     return result
 
 
@@ -111,8 +145,12 @@ def align(audio, chunks, aligner):
         import numpy as np
 
         canonical = np.ascontiguousarray(audio, dtype="<f4")
+        # The caller still holds the source object with its failed intervals.
         chunks = parse_chunks(
-            chunks, len(audio), audio_sha256=hashlib.sha256(canonical).hexdigest()
+            chunks,
+            len(audio),
+            audio_sha256=hashlib.sha256(canonical).hexdigest(),
+            allow_partial=True,
         )
     elif isinstance(chunks, list) and chunks and isinstance(chunks[0], dict):
         chunks = parse_chunks(chunks, len(audio))
@@ -138,7 +176,8 @@ def align(audio, chunks, aligner):
     return words
 
 
-def group_turns(assigned, *, gap=RATE):
+def group_turns(assigned, *, gap=RATE, breaks=()):
+    """Join adjacent words of one speaker. Never join across an interval listed in breaks."""
     groups = []
     for item in assigned:
         prev = groups[-1][-1] if groups else None
@@ -149,6 +188,9 @@ def group_turns(assigned, *, gap=RATE):
             and prev.word.span
             and item.word.span
             and 0 <= item.word.span.start - prev.word.span.end <= gap
+            and not any(
+                b.start < item.word.span.start and b.end > prev.word.span.end for b in breaks
+            )
         ):
             groups[-1].append(item)
         else:

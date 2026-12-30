@@ -6,6 +6,8 @@
 |---|---|---|
 | Source and packaging | Lint, format, tests, binary notice files and importable package | Local checks recorded in [validation](VALIDATION.md) |
 | Input and restart integrity | Bounds checks, replay identity, damaged checkpoint rejection, missing-output recovery | Local tests passed |
+| Window recovery and failure policy | Resume at a failed window, invalidation, interruption cleanup, explicit gaps and blocked finalization | Local mechanics passed, including the built-in recognizer with a miniature model. Interruption on the T4 pending. |
+| Capacity checks | Separate GPU and host memory checks, container limit, busy GPU refusal | Local tests passed with simulated tools. Host memory figure is an estimate until measured on the T4. |
 | Offline alignment | Verify Hindi and English assets, replay both files, preserve all source text and flag uncertainty | Passed for execution. Coverage remains low. |
 | Reusable ASR API | Verified local loading with a tiny test checkpoint, sequential reuse, segment order and fingerprint-checked handoff | Local mechanics passed. Full T4 test pending. |
 | Optional language ID | Representative language and code-switch annotations | Experimental. Unexpected labels observed. Off by default. |
@@ -18,6 +20,6 @@
 
 ## Stop conditions
 
-Do not promote a configuration that silently drops a window, changes a frozen transcript, guesses a clinical role, converts an unsupported token into a confident timestamp, or masks non-finite generation. A no-speech result warrants inspection on any recording expected to contain speech. Treat clinical errors individually even when aggregate WER improves.
+Do not finalize a session whose status is `incomplete` or benchmark a run made with `failure_policy: partial`. Do not promote a configuration that silently drops a window, changes a frozen transcript, guesses a clinical role, converts an unsupported token into a confident timestamp, or masks non-finite generation. A no-speech result warrants inspection on any recording expected to contain speech. Treat clinical errors individually even when aggregate WER improves.
 
 Before examining a held-out set, the product and clinical owners should set acceptable coverage, boundary errors, DER, critical-error tolerance, latency and cost. These limits are intentionally unclaimed. Keep batch size one until the identical-window trial is approved. Retain a release record with commit, config, model revisions, test counts, hardware, benchmark output, unresolved failures and dates.

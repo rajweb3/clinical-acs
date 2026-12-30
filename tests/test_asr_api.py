@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 import wave
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -148,6 +149,74 @@ class PublicASR(unittest.TestCase):
                 m.transcribe(self.audio, progress_callback="bad")
             self.assertEqual(self.decoder.calls, [])
             m.transcribe(self.audio[::-1].astype("float64"))
+
+    def test_failure_policy_without_storage(self):
+        self.decoder.transcribe_batch = lambda clips: {
+            k: "" if k == "c001" else "OK." for k in clips
+        }
+        before = sorted(self.root.iterdir())
+        with self.load() as m, self.assertRaisesRegex(ValueError, "c001: Missing transcript"):
+            m.transcribe(self.audio)
+        self.cfg = replace(self.cfg, failure_policy="partial")
+        with self.load(language_detection=False) as m:
+            result = m.transcribe(self.audio, batch_size=2)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual([s["chunk_id"] for s in result["segments"]], ["c002"])
+        self.assertEqual(
+            result["failed_intervals"],
+            [
+                dict(
+                    chunk_id="c001",
+                    start=0.0,
+                    end=0.25,
+                    start_sample=0,
+                    end_sample=4000,
+                    reason="empty_transcript",
+                )
+            ],
+        )
+        self.assertEqual(json.loads(json.dumps(result)), result)
+        self.assertEqual(sorted(self.root.iterdir()), before)
+        # The gap survives the hand-off, and the default policy refuses it.
+        strict = px.Settings(device="cpu", alignment="none", diarization="none")
+        with self.assertRaisesRegex(ValueError, "failed intervals"):
+            px.run_pipeline(self.path, self.root / "strict", strict, transcription=result)
+        session = px.run_pipeline(self.path, self.root / "gap", self.cfg, transcription=result)
+        self.assertEqual(session["status"], "incomplete")
+        self.assertEqual(session["failed_intervals"][0]["end_seconds"], 0.25)
+        self.assertEqual(session["provenance"]["asr"]["failure_policy"], "partial")
+        for change in ({"status": "transcribed"}, {"failed_intervals": []}, {"segments": []}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                px.run_pipeline(
+                    self.path,
+                    self.root / str(change)[2:8],
+                    self.cfg,
+                    transcription={**result, **change},
+                )
+
+    def test_handoff_keeps_recognition_settings(self):
+        with self.load(compute_type="float32", vad_method="energy", batch_size=2) as m:
+            self.decoder.transcribe_batch = lambda clips: dict.fromkeys(clips, "OK.")
+            result = m.transcribe(self.audio)
+        session = px.run_pipeline(self.path, self.root / "out", self.cfg, transcription=result)
+        asr = session["provenance"]["asr"]
+        self.assertEqual(asr["origin"], "transcription")
+        self.assertEqual(
+            (asr["compute_type"], asr["vad_method"], asr["batch_size"]), ("float32", "energy", 2)
+        )
+        self.assertIsNone(asr["window_settings"])
+        self.assertIn("vad", session["provenance"]["settings_not_applied"])
+
+    def test_memory_limits_apply_only_when_configured(self):
+        from parrotletx import resources
+
+        with patch.object(resources, "host_free", return_value=2 * resources.GIB):
+            self.load().close()
+            self.cfg = replace(self.cfg, asr_min_free_ram_gib=10)
+            self.verify.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "2.0 GiB host memory free"):
+                self.load()
+            self.verify.assert_not_called()
 
     def test_no_speech_roundtrip(self):
         with self.load() as m:

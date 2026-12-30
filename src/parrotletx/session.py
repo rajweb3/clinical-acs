@@ -16,6 +16,19 @@ def bounds(span):
     )
 
 
+def partial_text(session):
+    """Text export for an incomplete session. Every gap is written where it occurred."""
+    failed = session["failed_intervals"]
+    lines = [f"INCOMPLETE TRANSCRIPT. Untranscribed intervals: {len(failed)}. Do not finalize."]
+    for row in sorted([*session["chunks"], *failed], key=lambda x: x["start_sample"]):
+        if "reason" in row:
+            start, end = row["start_seconds"], row["end_seconds"]
+            lines.append(f"[NOT TRANSCRIBED {start:.3f}-{end:.3f} s, {row['reason']}]")
+        else:
+            lines.append(row["text"])
+    return "\n".join(lines)
+
+
 def make_session(
     *,
     session_id,
@@ -29,6 +42,7 @@ def make_session(
     flags,
     provenance,
     gap,
+    failed=(),
 ):
     duration = length / RATE
     rows = []
@@ -86,7 +100,7 @@ def make_session(
     if len(rows) != len(assigned):
         raise ValueError("Unexpected alignment length")
     turns = []
-    for group in group_turns(assigned, gap=gap):
+    for group in group_turns(assigned, gap=gap, breaks=[f.span for f in failed]):
         first, last = group[0], group[-1]
         span = None
         if first.word.span and last.word.span:
@@ -116,15 +130,18 @@ def make_session(
     return dict(
         schema="conversation-harness/0.2",
         session_id=session_id,
-        status="review_required" if chunks else "no_speech",
+        status="incomplete" if failed else "review_required" if chunks else "no_speech",
         source=source,
         duration_seconds=duration,
         timing=timing,
         clinician_review_required=True,
+        # False is not an approval. It only means that no interval failed recognition.
+        finalization_blocked=bool(failed),
         audio=dict(sha256=fingerprint, sample_rate=RATE, samples=length, channels=1),
         provenance=provenance,
         speech_regions=[bounds(s) for s in regions] if regions is not None else None,
         chunks=chunks_out,
+        failed_intervals=[dict(chunk_id=f.id, reason=f.reason, **bounds(f.span)) for f in failed],
         transcript=" ".join(c.text for c in chunks),
         words=rows,
         speaker_turns=serialize(timeline.regular),
@@ -138,5 +155,7 @@ def make_session(
             assigned=sum(w["speaker_id"] is not None for w in rows),
             alignment_counts=dict(counts),
             speakers=len({s.speaker for s in timeline.regular}),
+            failed_windows=len(failed),
+            failed_seconds=sum(f.span.end - f.span.start for f in failed) / RATE,
         ),
     )

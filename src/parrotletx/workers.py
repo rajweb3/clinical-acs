@@ -3,6 +3,10 @@
 import gc
 import multiprocessing as mp
 import os
+import shutil
+import signal
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter
 
@@ -10,15 +14,56 @@ import numpy as np
 
 from .alignment.multilingual import align_multilingual
 from .batching import transcribe_windows
+from .errors import explain, in_package
 from .models import location, offline, verify
 from .providers import DEFAULTS
+from .resources import require
 from .schema import Chunk, Span
-from .storage import read, write
+from .storage import WindowStore, read, write
 from .transcribe import align
 from .vads.windows import plan_windows
 
 
-def _execute(stage, cfg, audio, inputs, registry):
+class Interrupted(SystemExit):
+    """Unwind on a termination signal so that workers and private audio are removed."""
+
+
+@contextmanager
+def stoppable():
+    """Turn SIGTERM and SIGHUP into an orderly stop. An application's own handlers win."""
+    previous = []
+
+    def stop(signum, frame):
+        # Cleanup runs once. A second request must not interrupt it.
+        for item in previous:
+            signal.signal(item, signal.SIG_IGN)
+        raise Interrupted(128 + signum)
+
+    if threading.current_thread() is threading.main_thread():
+        for item in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(item) is signal.SIG_DFL:
+                previous.append(item)
+                signal.signal(item, stop)
+    try:
+        yield
+    finally:
+        for item in previous:
+            signal.signal(item, signal.SIG_DFL)
+
+
+def _follow_parent(cache):
+    """Stop and remove the private audio if the parent dies without cleaning up."""
+    parent = mp.parent_process()
+
+    def watch():
+        parent.join()
+        shutil.rmtree(cache, ignore_errors=True)
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def _execute(stage, cfg, audio, inputs, registry, checkpoint):
     factories = {**DEFAULTS, **registry}
     started = perf_counter()
     stats = {"loads": []}
@@ -27,7 +72,7 @@ def _execute(stage, cfg, audio, inputs, registry):
         import torch
 
         if not torch.cuda.is_available():
-            raise RuntimeError("CUDA unavailable")
+            raise RuntimeError("CUDA unavailable. Check the GPU runtime or select device='cpu'")
         torch.cuda.reset_peak_memory_stats()
         stats["gpu"] = torch.cuda.get_device_name()
 
@@ -57,9 +102,28 @@ def _execute(stage, cfg, audio, inputs, registry):
     elif stage == "asr":
         windows = [Span(**x) for x in inputs]
         retries = []
-        chunks = transcribe_windows(audio, windows, load(cfg.asr), cfg.batch_size, retries=retries)
+        failures = [] if cfg.failure_policy == "partial" else None
+        store = WindowStore(*checkpoint)
+        chunks = transcribe_windows(
+            audio,
+            windows,
+            load(cfg.asr),
+            cfg.batch_size,
+            retries=retries,
+            failures=failures,
+            store=store,
+        )
         stats["oom_retries"] = retries
-        result = [{"id": c.id, "span": vars(c.span), "text": c.text} for c in chunks]
+        stats["windows"] = {
+            "planned": len(windows),
+            "reused": store.reused,
+            "failed": len(failures or []),
+        }
+        result = {
+            "chunks": [{"id": c.id, "span": vars(c.span), "text": c.text} for c in chunks],
+            "failed": [{**vars(f), "span": vars(f.span)} for f in failures or []],
+            "batch_sizes": sorted(store.batch_sizes),
+        }
     elif stage == "alignment":
         chunks = [Chunk(c["id"], Span(**c["span"]), c["text"]) for c in inputs]
         paths = {k: location(cfg, k) for k in cfg.languages}
@@ -89,43 +153,58 @@ def _execute(stage, cfg, audio, inputs, registry):
     return result, stats
 
 
-def _child(stage, cfg, cache, inputs, assets, registry):
+def _child(stage, cfg, cache, inputs, assets, registry, checkpoint):
+    # A keyboard interrupt reaches the whole process group. The parent stops this worker.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    _follow_parent(cache)
     offline()
     # Never forward service credentials to inference libraries.
     for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
         os.environ.pop(key, None)
     path = Path(cache)
     try:
+        # Check capacity before hashing about 10 GB of weights.
+        available = require(cfg) if stage == "asr" else None
         for key in assets:
             verify(cfg, key)
         audio = np.load(path / "audio.npy", mmap_mode="c", allow_pickle=False)
-        data, metrics = _execute(stage, cfg, audio, inputs, registry)
+        data, metrics = _execute(stage, cfg, audio, inputs, registry, checkpoint)
+        if available:
+            metrics["available_before_load"] = available
         write(path / "result.json", {"data": data, "metrics": metrics})
     except Exception as exc:
-        # Third-party exceptions can contain transcripts, tokens or paths.
+        # Third-party exceptions can contain transcripts, tokens or paths. Forward only
+        # messages written by this package.
         import traceback
 
         frames = traceback.extract_tb(exc.__traceback__)
-        local = [
-            f"{Path(f.filename).name}:{f.lineno}" for f in frames if "parrotletx" in f.filename
-        ]
-        write(path / "result.json", {"error": type(exc).__name__, "location": local[-3:]})
+        local = [f"{Path(f.filename).name}:{f.lineno}" for f in frames if in_package(f.filename)]
+        write(
+            path / "result.json",
+            {"error": type(exc).__name__, "location": local[-3:], "message": explain(exc)},
+        )
 
 
-def isolated(stage, cfg, cache, inputs, assets, registry):
+def isolated(stage, cfg, cache, inputs, assets, registry, checkpoint=None):
     started = perf_counter()
     result = Path(cache) / "result.json"
     result.unlink(missing_ok=True)
     process = mp.get_context("spawn").Process(
-        target=_child, args=(stage, cfg, cache, inputs, assets, registry)
+        target=_child, args=(stage, cfg, cache, inputs, assets, registry, checkpoint)
     )
-    process.start()
+    resume = " Any finished windows are saved for --resume" if stage == "asr" else ""
     try:
+        process.start()
         process.join(cfg.worker_timeout)
         if process.is_alive():
-            raise TimeoutError(f"{stage} timed out")
+            raise TimeoutError(f"{stage} timed out. Raise worker_timeout.{resume}")
+        if process.exitcode < 0:
+            raise RuntimeError(
+                f"{stage} worker was killed by signal {-process.exitcode}. "
+                f"Check host memory and the container limit.{resume}"
+            )
         if process.exitcode != 0 or not result.is_file():
-            raise RuntimeError(f"{stage} worker exited with code {process.exitcode}")
+            raise RuntimeError(f"{stage} worker exited with code {process.exitcode}.{resume}")
     finally:
         if process.is_alive():
             process.terminate()
@@ -137,8 +216,9 @@ def isolated(stage, cfg, cache, inputs, assets, registry):
     body = read(result)
     result.unlink()
     if "error" in body:
+        message = body["message"] or "Check models, device and profile"
         raise RuntimeError(
-            f"{stage} failed ({body['error']}, {body['location']}). Check models, device and profile"
+            f"{stage} failed ({body['error']}, {body['location']}). {message}.{resume}"
         )
     body["metrics"]["wall_seconds"] = round(perf_counter() - started, 4)
     return body["data"], body["metrics"]

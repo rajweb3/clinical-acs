@@ -17,7 +17,9 @@ from ..audio import load_audio
 from ..batching import transcribe_windows
 from ..config import MAX_BATCH_SIZE, Settings
 from ..models import LOCK, location, verify
+from ..provenance import window_settings
 from ..providers import DEFAULTS
+from ..resources import require
 from ..schema import RATE
 from ..vads.windows import plan_windows
 from ..version import __version__
@@ -48,6 +50,7 @@ class TranscriptionResult(TypedDict):
     status: str
     text: str
     segments: list[Segment]
+    failed_intervals: list[dict]
     duration_seconds: float
     language: str | None
     languages: list[str]
@@ -126,13 +129,10 @@ def load_model(
         raise FileNotFoundError(
             "Parrotlet weights missing. Pass asr_dir or run 'parrotletx fetch parrotlet' first"
         )
-    verify(cfg, "parrotlet")
     try:
-        if cfg.device == "cuda":
-            import torch
-
-            if not torch.cuda.is_available():
-                raise RuntimeError("CUDA unavailable. Check the GPU runtime or select device='cpu'")
+        # Check capacity before hashing about 10 GB. Memory limits apply only when configured.
+        require(cfg)
+        verify(cfg, "parrotlet")
         detector = None if cfg.vad == "energy" else DEFAULTS[cfg.vad](cfg)
         lid = VoxLingua(cfg) if language_detection else None
         recognizer = DEFAULTS[cfg.asr](cfg)
@@ -226,6 +226,8 @@ class ASRPipeline:
 
         The optional callback receives fractions in (0, 1] after completed
         batches. Results contain window bounds, never invented word times.
+        A window without usable text raises, unless the loaded configuration sets
+        failure_policy to partial. The result then lists it in failed_intervals.
         No session, audio or transcript is written to disk.
         """
         with self._exclusive():
@@ -248,6 +250,7 @@ class ASRPipeline:
             )
             language, languages = _languages(predictions)
             retries = []
+            failures = [] if cfg.failure_policy == "partial" else None
             chunks = transcribe_windows(
                 samples,
                 windows,
@@ -255,7 +258,10 @@ class ASRPipeline:
                 size,
                 retries=retries,
                 progress_callback=progress_callback,
+                failures=failures,
             )
+            failed = failures or []
+            detected = {f"c{i:03}": p for i, p in enumerate(predictions, 1)}
             segments = [
                 Segment(
                     chunk_id=c.id,
@@ -264,16 +270,27 @@ class ASRPipeline:
                     start_sample=c.span.start,
                     end_sample=c.span.end,
                     text=c.text,
-                    language=code,
-                    language_score=score,
+                    language=detected[c.id][0],
+                    language_score=detected[c.id][1],
                 )
-                for c, (code, score) in zip(chunks, predictions, strict=True)
+                for c in chunks
             ]
             return TranscriptionResult(
                 schema="parrotletx/asr/1",
-                status="transcribed" if segments else "no_speech",
+                status="partial" if failed else "transcribed" if segments else "no_speech",
                 text=" ".join(s["text"] for s in segments),
                 segments=segments,
+                failed_intervals=[
+                    {
+                        "chunk_id": f.id,
+                        "start": f.span.start / RATE,
+                        "end": f.span.end / RATE,
+                        "start_sample": f.span.start,
+                        "end_sample": f.span.end,
+                        "reason": f.reason,
+                    }
+                    for f in failed
+                ],
                 duration_seconds=len(samples) / RATE,
                 language=language,
                 languages=languages,
@@ -292,19 +309,14 @@ class ASRPipeline:
                     "vad_method": cfg.vad,
                     "batch_size": size,
                     "max_tokens": cfg.max_tokens,
-                    "window_settings": {
-                        "target_seconds": cfg.target_seconds,
-                        "limit_seconds": cfg.limit_seconds,
-                        "padding_ms": cfg.padding_ms,
-                        "merge_gap_ms": cfg.merge_gap_ms,
-                    }
-                    if cfg.vad == "silero"
-                    else None,
+                    "failure_policy": cfg.failure_policy,
+                    "window_settings": window_settings(vars(cfg)),
                     "oom_retries": retries,
                     "language_detector": LOCK["voxlingua"]["revision"]
                     if self._auto_language
                     else None,
                 },
-                review_flags=[{"issue": "forced_cut", "sample": cut} for cut in cuts],
+                review_flags=[{"issue": "forced_cut", "sample": cut} for cut in cuts]
+                + [f.flag() for f in failed],
                 clinician_review_required=True,
             )
