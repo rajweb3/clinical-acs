@@ -23,7 +23,9 @@ audio{width:100%;height:42px}
 button{font:inherit;color:inherit;cursor:pointer}
 .word{font-size:18px;background:none;border:0;padding:0 1px;line-height:1.95;border-radius:3px}
 .word.timed{color:#075d54;border-bottom:2px solid #65bbb0}
-.word.unknown{background:#fff3dc}
+.word.unknown,.unsure{background:#fff3dc}
+.word.weak{border-bottom-style:dashed}
+.talk h2{font-size:20px;margin:0}.talk .speaker{min-width:92px}.talk .seek{padding:3px 9px}
 .word.active,.word:hover{background:#163e44;color:white}
 .speaker{display:inline-block;color:#46636b;font-size:12px;margin:0 5px 0 0;font-weight:650}
 .summary{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
@@ -42,7 +44,7 @@ summary{cursor:pointer;font-size:14px}details{margin-top:12px}pre{white-space:pr
 <div class="player">
 <audio controls id="player" preload="metadata"></audio>
 <div id="message" role="status">Select session.json to start.</div>
-<small>Underlined words play with context. Amber words replay the full chunk. All results require clinician review.</small>
+<small>Underlined words play with context. A dashed line marks a less certain time. Amber words replay the full chunk. All results require clinician review.</small>
 </div>
 <div id="content"></div>
 </main>
@@ -87,18 +89,39 @@ function render(data){
   }
   const flags=el("details","");
   flags.append(el("summary","Review flags ("+data.review_flags.length+")"));
+  const kinds=new Map();
+  for(const flag of data.review_flags)kinds.set(flag.issue,(kinds.get(flag.issue)||0)+1);
+  flags.append(el("div",[...kinds].map(([issue,n])=>issue+" × "+n).join("  ·  "),"meta"));
   for(const flag of data.review_flags)flags.append(el("div",[flag.word_id||flag.chunk_id,flag.issue].filter(Boolean).join(" · "),"meta"));
   content.append(flags);
+  function gapRow(tag,c){
+    const gap=el(tag,"","gap"),play=el("button","▶  "+stamp(c.start_seconds)+" – "+stamp(c.end_seconds),"seek meta");
+    play.onclick=()=>seek(c,0,"Playing untranscribed interval "+c.chunk_id,play);
+    gap.append(play,el("span","Not transcribed · "+c.chunk_id+" · "+c.reason,"meta"));
+    return gap;
+  }
+  if((data.conversation||[]).length){
+    const byWord=new Map(data.words.map(w=>[w.word_id,w])),byChunk=new Map(data.chunks.map(c=>[c.chunk_id,c]));
+    const talk=el("section","","talk");
+    talk.append(el("h2","Conversation"),el("div","Speaker labels are automatic. Amber words have no certain speaker.","meta"));
+    // A line without any word time still belongs to a chunk, which gives its place and playback.
+    const lines=data.conversation.map(t=>({line:t,chunk:byChunk.get(byWord.get(t.word_ids[0]).chunk_id)}));
+    const order=lines.map(x=>({at:x.chunk.start_sample,...x})).concat(failed.map(f=>({at:f.start_sample,gap:f})));
+    for(const x of order.sort((a,b)=>a.at-b.at)){
+      if(x.gap){talk.append(gapRow("p",x.gap));continue}
+      const t=x.line,timed=t.start_seconds!==null,unsure=new Set(t.uncertain_word_ids);
+      const row=el("p",""),play=el("button","▶  "+(timed?stamp(t.start_seconds):"--:--"),"seek meta");
+      play.onclick=()=>seek(timed?t:x.chunk,timed?0.2:0,"Playing "+(t.speaker_id||"words without a speaker"),play);
+      row.append(play,el("span",t.speaker_id||"Unknown speaker","speaker"));
+      for(const id of t.word_ids)row.append(el("span",byWord.get(id).text,unsure.has(id)?"unsure":"")," ");
+      talk.append(row);
+    }
+    content.append(talk);
+  }
   // Show each gap where it happened, between the chunks around it.
   const rows=data.chunks.concat(failed).sort((a,b)=>a.start_sample-b.start_sample);
   for(const c of rows){
-    if(c.reason){
-      const gap=el("section","","gap"),play=el("button","▶  "+stamp(c.start_seconds)+" – "+stamp(c.end_seconds),"seek meta");
-      play.onclick=()=>seek(c,0,"Playing untranscribed interval "+c.chunk_id,play);
-      gap.append(play,el("span","Not transcribed · "+c.chunk_id+" · "+c.reason,"meta"));
-      content.append(gap);
-      continue;
-    }
+    if(c.reason){content.append(gapRow("section",c));continue}
     const block=el("section",""),head=el("div","","summary");
     const jump=el("button","▶  "+stamp(c.start_seconds)+" – "+stamp(c.end_seconds),"seek meta");
     jump.onclick=()=>seek(c,0,"Playing "+c.chunk_id,jump);
@@ -113,8 +136,8 @@ function render(data){
         last=w.speaker_id;
       }
       const timed=w.start_seconds!==null;
-      const button=el("button",w.text,"word "+(timed?"timed":"unknown"));
-      button.title=[w.alignment_status,w.speaker_reason,timed?w.start_seconds.toFixed(2)+" s":"chunk playback"].join(" · ");
+      const button=el("button",w.text,"word "+(timed?"timed":"unknown")+(w.weak_timing?" weak":""));
+      button.title=[w.weak_timing?"less certain time":w.alignment_status,w.speaker_reason,timed?w.start_seconds.toFixed(2)+" s":"chunk playback"].join(" · ");
       button.onclick=()=>seek(timed?w:c,timed?0.35:0,button.title,button);
       line.append(button," ");
     }

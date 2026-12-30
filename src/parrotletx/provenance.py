@@ -16,6 +16,7 @@ ASR_SETTINGS = (
     "merge_gap_ms",
     "asr_min_free_gpu_gib",
     "asr_min_free_ram_gib",
+    "script_lock",
 )
 
 
@@ -25,6 +26,11 @@ def window_settings(settings):
     return {
         k: settings[k] for k in ("target_seconds", "limit_seconds", "padding_ms", "merge_gap_ms")
     }
+
+
+def locked_languages(settings):
+    """Languages whose letters the recognizer was limited to. None without the script lock."""
+    return list(settings["languages"]) if settings["script_lock"] else None
 
 
 def recognized(settings, *, revision, result, retries):
@@ -46,6 +52,7 @@ def recognized(settings, *, revision, result, retries):
         "window_settings": window_settings(settings),
         "oom_retries": retries,
         "failure_policy": settings["failure_policy"],
+        "script_lock": locked_languages(settings),
     }
 
 

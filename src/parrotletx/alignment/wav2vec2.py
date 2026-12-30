@@ -14,6 +14,12 @@ def unresolved(chunk, reason):
     ]
 
 
+def untimed_reason(word, extended):
+    if "<is>" in word:
+        return "marker"
+    return "punctuation" if extended and not symbols(word) else "unsupported_script"
+
+
 def symbols(text):
     chars = unicodedata.normalize("NFC", text)
     return [c for c in chars if not unicodedata.category(c).startswith("P") or c == "'"]
@@ -36,9 +42,16 @@ def labels_for(word, vocab, separator, blank):
 
 
 class Wav2Vec2Aligner:
-    def __init__(self, processor, model, *, min_score, language="custom"):
+    """Time the words of one window. Words that this vocabulary cannot spell stay untimed.
+
+    By default a word with a letter below min_score stays untimed too. Set extended to keep
+    its time and mark it as weak.
+    """
+
+    def __init__(self, processor, model, *, min_score, language="custom", extended=False):
         if not 0 <= min_score <= 1:
             raise ValueError("Invalid score floor")
+        self.extended = extended
         self.processor = processor
         self.model = model.eval()
         self.min_score = min_score
@@ -63,7 +76,8 @@ class Wav2Vec2Aligner:
             if labels is None:
                 if gap_id is None:
                     return None
-                # One gap per unsupported run. No original word receives its time.
+                # One gap per unsupported run. No original word receives its time. Lone
+                # punctuation gets one too. Without it, nearby words moved to other speech.
                 if "<is>" not in word and (not ids or ids[-1] != gap_id):
                     ids.append(gap_id)
                 ranges.append(None)
@@ -109,15 +123,16 @@ class Wav2Vec2Aligner:
         result = []
         for text, pair in zip(chunk.text.split(), ranges):
             if pair is None:
-                reason = "marker" if "<is>" in text else "unsupported_script"
-                result.append(Word(chunk.id, text, None, reason))
+                result.append(Word(chunk.id, text, None, untimed_reason(text, self.extended)))
                 continue
             i, j = pair
             lo = chunk.span.start + self.offset + spans[i][0] * self.stride
             hi = min(chunk.span.end, chunk.span.start + self.offset + spans[j - 1][1] * self.stride)
             score = min(scores[i:j])
-            if hi <= lo or score < self.min_score:
+            weak = score < self.min_score
+            if hi <= lo or weak and not self.extended:
                 result.append(Word(chunk.id, text, None, "low_evidence", score, self.language))
             else:
-                result.append(Word(chunk.id, text, Span(lo, hi), "aligned", score, self.language))
+                span = Span(lo, hi)
+                result.append(Word(chunk.id, text, span, "aligned", score, self.language, weak))
         return result

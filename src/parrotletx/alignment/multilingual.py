@@ -6,11 +6,11 @@ from collections import defaultdict
 
 from ..schema import Chunk
 from ..transcribe import align
-from .router import bounded_gaps
+from .router import bounded_gaps, second_language
 from .wav2vec2 import labels_for, unresolved
 
 
-def align_multilingual(audio, chunks, paths, load):
+def align_multilingual(audio, chunks, paths, load, *, extended=False):
     vocabs = {
         lang: json.loads((folder / "vocab.json").read_text(encoding="utf-8"))
         for lang, folder in paths.items()
@@ -39,14 +39,11 @@ def align_multilingual(audio, chunks, paths, load):
         for chunk in windows:
             current = align(audio, [chunk], provider)
             words[chunk.id] = current
-            for i, j, span in bounded_gaps(current):
-                text = " ".join(w.text for w in current[i:j])
-                other = next(
-                    (k for k in paths if k != lang and all(supported(k, w) for w in text.split())),
-                    None,
-                )
-                if other:
-                    retries[other].append((Chunk(chunk.id, span, text), i, j))
+            for i, j, span in bounded_gaps(current, chunk.span if extended else None):
+                run = [w.text for w in current[i:j]]
+                other = second_language(run, [k for k in paths if k != lang], supported, extended)
+                if other is not None:
+                    retries[other].append((Chunk(chunk.id, span, " ".join(run)), i, j))
         del provider
         gc.collect()
     for lang, windows in retries.items():

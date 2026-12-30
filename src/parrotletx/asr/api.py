@@ -14,10 +14,10 @@ from typing import TypedDict
 import numpy as np
 
 from ..audio import load_audio
-from ..batching import transcribe_windows
+from ..batching import script_flags, transcribe_windows
 from ..config import MAX_BATCH_SIZE, Settings
 from ..models import LOCK, location, verify
-from ..provenance import window_settings
+from ..provenance import locked_languages, window_settings
 from ..providers import DEFAULTS
 from ..resources import require
 from ..schema import RATE
@@ -310,6 +310,7 @@ class ASRPipeline:
                     "batch_size": size,
                     "max_tokens": cfg.max_tokens,
                     "failure_policy": cfg.failure_policy,
+                    "script_lock": locked_languages(vars(cfg)),
                     "window_settings": window_settings(vars(cfg)),
                     "oom_retries": retries,
                     "language_detector": LOCK["voxlingua"]["revision"]
@@ -317,6 +318,7 @@ class ASRPipeline:
                     else None,
                 },
                 review_flags=[{"issue": "forced_cut", "sample": cut} for cut in cuts]
+                + script_flags(chunks)
                 + [f.flag() for f in failed],
                 clinician_review_required=True,
             )

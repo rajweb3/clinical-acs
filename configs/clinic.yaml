@@ -1,0 +1,32 @@
+# Candidate profile for the T4 pilot. configs/t4.yaml keeps the earlier behavior.
+# Set the languages of each recording: [en], [hi, en] or [kn, en]. For Hindi alone keep en,
+# because medicine names are normally spoken and written in English.
+# Paths are relative to this file, unless overridden on the CLI.
+models: ../models
+device: cuda
+languages: [hi, en]
+batch_size: 1
+max_tokens: 256
+precision: bfloat16
+vad: silero
+asr: parrotlet
+# Text can only use Latin letters and the letters of the languages above.
+script_lock: true
+alignment: wav2vec2
+# Keep weak word times, marked as weak, and time English words at the edges of a window.
+word_times: extended
+diarization: nemotron
+num_speakers: null
+target_seconds: 25
+limit_seconds: 28
+padding_ms: 200
+# Fewer and longer windows. About twice as fast on the T4 as a gap of 1000.
+merge_gap_ms: 5000
+turn_gap_ms: 1000
+min_token_score: 0.10
+min_coverage: 0.60
+min_margin: 0.20
+worker_timeout: 1800
+failure_policy: strict
+asr_min_free_gpu_gib: 12
+asr_min_free_ram_gib: 10

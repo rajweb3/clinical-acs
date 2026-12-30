@@ -1,6 +1,6 @@
 # ParrotletX | Speech pipeline for Conversation Harness
 
-**Architecture v0.6 • 30 December 2026 • Implementation 0.3.1**
+**Architecture v0.7 • 31 December 2026 • Implementation 0.4.0**
 
 The output is a transcript that a reviewer can play back by speaker turn and, where the audio supports it, by word. Parrotlet supplies the text. Separate components locate the words in the recording and estimate who spoke them. A speaker label identifies a voice within one recording. Doctor and patient roles stay unknown until separately verified.
 
@@ -50,13 +50,14 @@ The Python package lives in `src/parrotletx/`. The command line calls the same r
 | `vads/silero.py` and `vads/windows.py` | Detect speech and merge bounded windows on the original timeline | Swap detectors independently of window planning |
 | `asr/api.py` and `asr/language.py` | Public model loader, lifecycle, timed segments and optional CPU language estimates | Keep detector evidence separate from ASR and alignment |
 | `asr/native.py`, `asr/parrotlet.py`, `batching.py` | Native tensor generation, caller-owned single-model wrapper and ID-preserving scheduling | Add a provider with a declared batch limit |
+| `asr/scripts.py` | Letters that each language may use and the decoder filter that enforces them | Add a language with its Unicode ranges |
 | `alignment/router.py`, `alignment/multilingual.py` | Choose a primary vocabulary and retry eligible gaps within validated boundaries | Add a compatible mixed-script provider |
 | `pipeline.py`, `workers.py`, `storage.py` | Stage isolation, private files, keyed checkpoints, per-run lock and measured retries | Extend the stage graph with independent outputs |
 | `errors.py`, `resources.py`, `provenance.py` | Safe messages and failure reasons, independent memory and GPU checks, and the origin of the transcript | Add a reason code, a capacity check or a source format |
 | `providers.py`, `models.py`, `config.py` | Configuration checks, approved factories, revision and file verification | Register versioned local providers |
-| `session.py`, `evaluation.py` | Versioned session export, reference scoring and paired comparison | Add evaluation slices or downstream exporters |
+| `session.py`, `evaluation.py` | Versioned session export, readable conversation, reference scoring and paired comparison | Add evaluation slices or downstream exporters |
 | `alignment/wav2vec2.py` and `alignment/ctc.py` | Generate acoustic scores, find a constrained token path and compute word intervals | Replace the model or supply an entirely different aligner |
-| `diarization/pyannote.py` | Convert whole-recording regular and exclusive turns to sample intervals | Supply any provider returning a compatible timeline |
+| `diarization/pyannote.py`, `diarization/nemotron.py` | Convert whole-recording turns to sample intervals. The second one loads its library from a separate directory | Supply any provider returning a compatible timeline |
 | `attribution.py` | Measure per-speaker overlap, union duplicated ranges and mark uncertainty | Change attribution thresholds without rerunning inference |
 | `transcribe.py` | Run transcription, load saved chunks, validate timed words and group speaker turns | Add progress callbacks |
 
@@ -113,6 +114,14 @@ The ASR worker writes one atomic file per finished window under `asr-windows/`. 
 
 The policy is not part of the key because it does not change any text. A partial run can therefore be resumed as strict. A stage result with failed windows is never reused, so every resume retries them. `load_model(...).transcribe` applies the same policy in memory and writes nothing.
 
+### Script lock
+
+The recognizer has no language setting. On the T4 it sometimes wrote clear English speech in Hindi or Malayalam letters, depending on where a window started. Naming the language in the prompt did not help. Half a second of silence before each window repaired half of the cases, raised word errors on a Hindi clip and dropped a medicine name, so it was rejected.
+
+`script_lock` limits the letters instead. It uses the same `languages` list that selects the word timing models, so the two cannot disagree. The filter runs inside decoding and never edits finished text. When the first choice of the decoder was a blocked letter, the window gets the review flag `script_limited`. The flag is saved with the window and survives resume and replay. The setting and its languages are part of the recognition cache key and of `provenance.asr`.
+
+The lock cannot repair wrong words. It also cannot tell that the wrong language was selected. A Hindi conversation with `languages: [en]` gives Hindi words in Latin letters and many flags.
+
 ## 4. Word timing for multilingual conversations
 
 **Keep the displayed transcript unchanged.** Forced alignment asks when the supplied words were spoken. A successful alignment cannot establish that a drug name, quantity or negation was transcribed correctly.
@@ -136,6 +145,17 @@ The candidates are acoustic models for experiments. Their ASR results do not est
 3. For a mixed window, first check whether a single approved model can score the whole spoken form. Otherwise use a constrained search that permits explicit unscored regions for unsupported runs. Require reliable, ordered neighboring anchors before retrying a bounded gap with a second model. Never align separately extracted text sequences over the entire same clip and interleave their results.
 4. If the solver lacks gap support, the anchors are weak, or two alternatives conflict, leave affected words untimed. Retain raw order and chunk playback. Reject paths that leave the window, run backward or require unsupported tokens. Do not distribute time evenly across words.
 
+### Strict and extended timing
+
+| Case | `word_times: strict` (default) | `word_times: extended` |
+|---|---|---|
+| A letter scores below `min_token_score` | Untimed, `low_evidence` | Timed, `weak_timing: true` and a review flag |
+| English words at the start or end of a window | Untimed | Retried between the window edge and the nearest timed word |
+| English words next to a number or marker | Untimed | Retried. The number or marker stays untimed |
+| A lone punctuation mark | `unsupported_script` with a flag | `punctuation` without a flag |
+
+A weak time is an acoustic result, never an interpolation. On one Hindi-English clip, small changes to the audio moved 18 of 119 Hindi words by more than 0.15 seconds. Of these, 17 were marked weak, and 1 of the 45 unmarked words moved. Treat a weak time as a place to listen, and check the speaker of such a word when it matters.
+
 ### Regression cases from the two recordings
 
 | Case | Expected behavior |
@@ -154,7 +174,24 @@ For a timed word, intersect its interval with each speaker's turns on the exclus
 - Accept a unique winner only when coverage and margin meet thresholds calibrated on labeled audio. For ambiguous overlaps, ties, missing timing or insufficient evidence, retain `speaker_id: null` and a reason. Never force a nearest speaker across silence.
 - Keep an overlap flag even when a primary speaker is available. A single ASR text stream can omit simultaneous speech. Speaker labels cannot recover omitted words.
 - Create display turns at speaker changes, substantial pauses and unresolved regions. Join adjacent same-speaker material across ASR chunk boundaries when the timing supports it. Preserve source word IDs and never propagate a speaker through an ambiguous run.
+- Record which voice had most of an unassigned word. The readable conversation uses it so that a short reply never disappears in the other person's line.
 - Keep `role: unknown` independent of `SPEAKER_00` and `SPEAKER_01`. Role verification and clinical note generation belong downstream.
+
+### Speaker models
+
+| | `pyannote` (default) | `nemotron` |
+|---|---|---|
+| Model | Community-1 | Nemotron 3 Diarization |
+| Known number of speakers | `num_speakers` | Not supported |
+| Primary speaker timeline | Yes | No. Overlapping turns stay ambiguous |
+| Library | Main environment | Separate directory, speaker worker only |
+| Short patient replies found on one real clip | 0 of 12 | At least 9 of 12 |
+
+Community-1 learns a voice only from parts of the recording in which one person speaks alone for about two seconds. Patients often answer with one word, so their voice was never learned. Lower limits and a fixed count of two found at most 5 of the 12 replies.
+
+### Readable conversation
+
+`conversation` in the session and `conversation.txt` join words into lines without choosing a speaker for any word. A word without a speaker stays inside a line only when the same speaker is known on both sides within five seconds and no other voice has more of that word. The text shows it as `[? word]` when another voice was present or the speaker paused around it. Numbers never have a time, so without this rule every dose would carry a mark that looks like doubt about the number. Every other word without a speaker gets an `UNKNOWN` line. Lines never cross a failed interval. `words` and `utterances` keep their earlier meaning.
 
 ## 6. Session format and replay
 
@@ -168,6 +205,9 @@ Keep `conversation-harness/0.1` sessions intact as baselines. Use `conversation-
 | `words` | Word ID, chunk ID, original text range, text, nullable sample bounds, alignment status, score metadata, speaker evidence and overlap |
 | `speaker_turns`, `exclusive_turns` | Raw provider intervals and session-local speaker labels |
 | `utterances` | Ordered word references, speaker label if known, role and playback bounds when supported |
+| `conversation` | Lines for reading. `uncertain_word_ids` lists the words that another voice may have said. The `speaker_id` of a word is never changed by its line. Empty when no word has a speaker |
+| `words[].weak_timing`, `summary.weak_timing` | The time rests on weak acoustic evidence. Always false or zero with strict timing |
+| `provenance.speaker_runtime` | Library version of a speaker model with its own directory. Empty for the default |
 | `failed_intervals`, `finalization_blocked` | Window ID, sample and second bounds and reason for each interval without text. Any entry sets `status` to `incomplete` and blocks finalization. `false` is not an approval |
 | `provenance.asr`, `provenance.settings_not_applied` | How the text was recognized, carried through replays, and the settings that did not apply. `origin` is `unrecorded` when the source never stored it |
 | `review_flags`, `clinician_review_required` | Preserve previous issues and add traceable timing, speaker and transcript issues. Keep review required. |
@@ -190,7 +230,7 @@ Illustrative unresolved word record, showing how the UI can fall back to chunk p
 }
 ```
 
-The fields from 0.3.1 are additive. Sources without them are read as before. Utterances never join across a failed interval. Consumers must treat `incomplete` as unfinished even when they display its text.
+The fields from 0.3.1 and 0.4.0 are additive. Sources without them are read as before. Utterances never join across a failed interval. Consumers must treat `incomplete` as unfinished even when they display its text.
 
 Use zero-based, end-exclusive Unicode code point offsets within the original chunk. Keep raw text, alignment, diarization and joined results as separate versioned artifacts. Key each stage by the input fingerprints, configuration and model revision. Changing a diarizer invalidates speaker assignment and display turns. Changing VAD invalidates windows, ASR, timing and derived turns. The full-WAV diarization output remains reusable.
 
@@ -203,7 +243,7 @@ Use zero-based, end-exclusive Unicode code point offsets within the original chu
 | Root volume 94% used with 5.9 GiB free | Estimate image layers, model files, temporary download space and outputs before installation. Provision a separate volume or expand storage if needed. Preserve existing deployments. |
 | BF16 decoder produced text, FP16 failed | Keep the observed working decoder as the control. Log processing time, load time and total wall time separately. |
 
-Use separate environments for conflicting package versions, with shared data only through the stage contracts. Provision an independent cache and pin model revisions. For Community-1, accept the model's access conditions and use a scoped read token during provisioning. Verify each provider and its weights against intended use. Review remote model code before execution. Run inference locally with networking disabled once dependencies are available. Keep audio and transcripts out of operational logs.
+Use separate environments for conflicting package versions, with shared data only through the stage contracts. The Nemotron speaker worker is the first case. Its library directory is added to the import path inside that worker only. Provision an independent cache and pin model revisions. For Community-1, accept the model's access conditions and use a scoped read token during provisioning. Verify each provider and its weights against intended use. Review remote model code before execution. Run inference locally with networking disabled once dependencies are available. Keep audio and transcripts out of operational logs.
 
 ## 8. Evaluation plan
 

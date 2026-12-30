@@ -2,12 +2,13 @@
 # Invoke from the repository root. No instance or existing service is changed.
 set -euo pipefail
 umask 077
-image=${PX_IMAGE:-parrotletx:0.3.1}
+image=${PX_IMAGE:-parrotletx:0.4.0}
 data=${PX_DATA:-"$HOME/parrotlet"}
 models=${PX_MODELS:-"$HOME/parrotletx-models"}
 results=${PX_RUNS:-"$HOME/parrotletx-runs"}
 config=${PX_CONFIG:-}
 memory=${PX_MEMORY:-13g}
+languages=${PX_LANGUAGES:-}
 action=${1:-help}
 private_user="$(id -u):$(id -g)"
 case "$action" in
@@ -32,13 +33,20 @@ case "$action" in
     exit 0
     ;;
   asr|replay|full|verify|doctor|control|batch) ;;
-  *) echo 'Usage: deploy/ec2.sh preflight | build | fetch hi en pyannote | doctor | verify | asr | replay | full | control | batch'
+  *) echo 'Usage: deploy/ec2.sh preflight | build | fetch hi en pyannote nemotron | doctor | verify | asr | replay | full | control | batch'
      exit 2 ;;
 esac
 [[ "$memory" =~ ^[1-9][0-9]*[mg]$ ]] || { echo 'PX_MEMORY must look like 13g or 13000m' >&2; exit 2; }
 if [[ -n "$config" ]]; then
   [[ "$config" == /* && "$config" != *,* && -f "$config" && -r "$config" ]] || {
     echo 'PX_CONFIG must be the absolute path of a readable YAML file' >&2; exit 2; }
+fi
+spoken=()
+if [[ -n "$languages" ]]; then
+  [[ "$languages" =~ ^(en|hi|kn)(\ (en|hi|kn))*$ ]] || {
+    echo 'PX_LANGUAGES must list en, hi or kn separated by spaces, for example "hi en"' >&2; exit 2; }
+  read -r -a spoken <<< "$languages"
+  spoken=(--languages "${spoken[@]}")
 fi
 
 # Two independent checks on the host. Both report before anything starts. Nothing is stopped.
@@ -107,17 +115,18 @@ if [[ "$action" == asr ]]; then
     inputs+=("$dst")
   done
   docker run "${common[@]}" --entrypoint python "$image" /app/examples/reuse_model.py \
-    "${selected[@]}" "${inputs[@]}"
+    "${selected[@]}" "${inputs[@]}" ${spoken[@]+"${spoken[@]}"}
   exit 0
 fi
 common+=(--mount "type=bind,src=$models,dst=/models,readonly")
-opts=(--config "$profile" --models /models)
+opts=(--config "$profile" --models /models ${spoken[@]+"${spoken[@]}"})
 if [[ "$action" != replay ]]; then
   common+=(--mount "type=bind,src=$data/model,dst=/asr,readonly")
   opts+=(--asr-dir /asr)
 fi
 if [[ "$action" == verify ]]; then
-  docker run "${common[@]}" "$image" verify "${opts[@]}" parrotlet hi en pyannote
+  # Without names, every model that the profile and languages use is checked.
+  docker run "${common[@]}" "$image" verify "${opts[@]}"
   exit 0
 fi
 tag=${PX_TAG:-$(date -u +%Y%m%dT%H%M%SZ)}

@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.0 · 31 December 2026
+
+Language, word timing and speaker options for clinic recordings. All are off by default, and `configs/t4.yaml` keeps the behavior of 0.3.1. `configs/clinic.yaml` turns them on for the T4 pilot. BF16, batch size one, offline inference and all earlier model pins are unchanged.
+
+### Added
+
+- **Script lock.** `script_lock: true` limits recognized text to Latin letters and the letters of `languages`. It works inside decoding and never edits finished text. A window that wanted other letters gets the review flag `script_limited`, which survives resume and replay.
+- **Extended word timing.** `word_times: extended` keeps weak word times and marks them with `weak_timing`. It also times English words at the edges of a window and next to numbers. Numbers stay untimed.
+- **Nemotron speaker model.** `diarization: nemotron` selects a pinned model that follows short replies better. Its newer library has a separate directory that only the speaker worker imports. The Docker image contains it.
+- **Readable conversation.** `conversation` in the session, `conversation.txt` and a section in the review page show one line per turn. Words without a speaker never receive one, and are marked when another voice may have said them. A short reply that another voice may have spoken gets its own line.
+- **Clinic profile and languages.** `configs/clinic.yaml` for the pilot, `PX_LANGUAGES` for the EC2 helper and `--languages` for `doctor`, `verify` and `fetch`.
+
+### Changed
+
+- `verify` without names checks every model that the profile and languages use. The EC2 helper uses this.
+- The review page groups review flags by type and marks less certain word times.
+- A run with the Nemotron model stops before recognition when its library is missing or too old.
+- `read_verified_run` and `check-run` also verify `conversation.txt`.
+
+### Tests
+
+- 33 new tests, 145 in total. They pass on Python 3.10, 3.11 and 3.12 and against the installed wheel. 35 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
+- The real timing and speaker models ran on public recordings in English, Hindi, Kannada and two mixtures, on a CPU.
+- **Not tested:** the 0.4.0 image, the T4 and CUDA for the new options, and the script lock with the production recognizer inside this package. Kannada recognition has not been tested at all.
+
+### Compatibility
+
+- Sessions, saved ASR results and finished run directories from earlier releases still load, verify and replay. New fields are additive under `conversation-harness/0.2`.
+- Resuming an older run directory recomputes its stages, because the package version is part of every cache key.
+- `Settings`, `Chunk`, `Word` and `Attribution` gained optional fields at the end. Existing calls keep working.
+
 ## 0.3.1 · 30 December 2026
 
 Reliability release. Speech detection, decoding, alignment, diarization and speaker assignment rules are unchanged. BF16, batch size one, offline inference and all model pins are unchanged.

@@ -7,6 +7,7 @@ import json
 from ..config import MAX_BATCH_SIZE
 from ..errors import WindowFailure
 from ..schema import RATE
+from .scripts import ScriptLock, blocked_tokens
 
 SOURCE_DIGEST = "9d4b5d3fb55905b86a18294839313a20eb88cc3d8f62da1c9adf10486867acad"
 
@@ -87,6 +88,11 @@ class NativeASR:
         if self.ids.count(audio_id) != 1:
             raise ValueError("Expected one audio slot")
         self.position = self.ids.index(audio_id)
+        self.blocked = (
+            blocked_tokens(tokenizer.get_vocab(), cfg.languages) if cfg.script_lock else None
+        )
+        # Windows of the latest batch in which the script lock changed the text.
+        self.limited = frozenset()
 
     def transcribe_batch(self, clips):
         import numpy as np
@@ -97,6 +103,7 @@ class NativeASR:
             for w in clips.values()
         ):
             raise ValueError("Invalid audio batch")
+        self.limited = frozenset()
 
         class NumericalGuard:
             def __call__(self, input_ids, scores):
@@ -106,6 +113,10 @@ class NativeASR:
                     )
                 return scores
 
+        # The guard must see the original scores, so it comes before the lock.
+        processors = [NumericalGuard()]
+        if self.blocked is not None:
+            processors.append(ScriptLock(self.blocked, self.tokenizer.eos_token_id))
         with torch.inference_mode():
             features = self.extractor(
                 list(clips.values()),
@@ -135,11 +146,15 @@ class NativeASR:
                 repetition_penalty=1.2,
                 pad_token_id=self.tokenizer.pad_token_id,
                 eos_token_id=self.tokenizer.eos_token_id,
-                logits_processor=[NumericalGuard()],
+                logits_processor=processors,
             )
             sequences = outputs.tolist()
         if len(sequences) != len(clips):
             raise RuntimeError("Unexpected generation count")
+        if self.blocked is not None:
+            self.limited = frozenset(
+                key for key, hit in zip(clips, processors[-1].limited.tolist()) if hit
+            )
         result, truncated = {}, {}
         for key, seq in zip(clips, sequences):
             if len(seq) >= self.max_tokens and self.tokenizer.eos_token_id not in seq:

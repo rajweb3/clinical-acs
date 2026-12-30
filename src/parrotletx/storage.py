@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .schema import Chunk
-from .session import partial_text
+from .session import exports
 
 WINDOWS = "asr-windows"
 
@@ -112,11 +112,11 @@ class WindowStore:
             raise ValueError("Damaged ASR window checkpoint. Use a new run directory")
         self.reused += 1
         self.batch_sizes.add(data["batch_size"])
-        return Chunk(window_id, span, data["text"])
+        return Chunk(window_id, span, data["text"], data["script_limited"])
 
     def save(self, chunk, batch_size):
         self.folder.mkdir(mode=0o700, exist_ok=True)
-        data = dict(id=chunk.id, span=vars(chunk.span), text=chunk.text, batch_size=batch_size)
+        data = {**vars(chunk), "span": vars(chunk.span), "batch_size": batch_size}
         write(self._path(chunk.id), dict(key=self.key, data=data, digest=digest(data)))
         self.batch_sizes.add(batch_size)
 
@@ -180,11 +180,7 @@ def read_verified_run(folder, *, allow_incomplete=False):
         failed = session.get("failed_intervals") or []
         if bool(failed) != (status == "incomplete"):
             raise ValueError("Run state and failed intervals disagree")
-        name, text = (
-            ("transcript.partial.txt", partial_text(session))
-            if failed
-            else ("transcript.txt", session["transcript"])
-        )
-        if (folder / name).read_bytes() != (text + "\n").encode("utf-8"):
-            raise ValueError("Transcript export mismatch")
+        for name, text in exports(session).items():
+            if text is not None and (folder / name).read_bytes() != (text + "\n").encode("utf-8"):
+                raise ValueError("Transcript export mismatch")
         return session

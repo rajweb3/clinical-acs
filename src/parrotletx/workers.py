@@ -120,7 +120,7 @@ def _execute(stage, cfg, audio, inputs, registry, checkpoint):
             "failed": len(failures or []),
         }
         result = {
-            "chunks": [{"id": c.id, "span": vars(c.span), "text": c.text} for c in chunks],
+            "chunks": [{**vars(c), "span": vars(c.span)} for c in chunks],
             "failed": [{**vars(f), "span": vars(f.span)} for f in failures or []],
             "batch_sizes": sorted(store.batch_sizes),
         }
@@ -130,7 +130,13 @@ def _execute(stage, cfg, audio, inputs, registry, checkpoint):
         if cfg.alignment in registry:
             words = align(audio, chunks, load(cfg.alignment))
         else:
-            words = align_multilingual(audio, chunks, paths, lambda lang: load(cfg.alignment, lang))
+            words = align_multilingual(
+                audio,
+                chunks,
+                paths,
+                lambda lang: load(cfg.alignment, lang),
+                extended=cfg.word_times == "extended",
+            )
         result = [{**vars(w), "span": vars(w.span) if w.span else None} for w in words]
     elif stage == "diarization":
         timeline = load(cfg.diarization).diarize(audio)

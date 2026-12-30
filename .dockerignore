@@ -11,8 +11,10 @@
 !src/parrotletx/py.typed
 !deploy/
 !deploy/runtime.lock
+!deploy/speaker.lock
 !configs/
 !configs/t4.yaml
+!configs/clinic.yaml
 !examples/
 !examples/reuse_model.py
 **/__pycache__/

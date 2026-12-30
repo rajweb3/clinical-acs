@@ -10,6 +10,21 @@ from pathlib import Path
 from parrotletx.__main__ import parser
 
 
+class ImageTests(unittest.TestCase):
+    def test_every_copied_file_reaches_the_build(self):
+        root = Path(__file__).resolve().parents[1]
+        allowed = {x[1:] for x in (root / ".dockerignore").read_text().split() if x[0] == "!"}
+        lines = (root / "Dockerfile").read_text().splitlines()
+        copied = {name for x in lines if x.startswith("COPY ") for name in x.split()[1:-1]}
+        self.assertIn("deploy/speaker.lock", copied)
+        for name in copied:
+            with self.subTest(name=name):
+                self.assertTrue((root / name).exists())
+                self.assertIn(name + "/" * (root / name).is_dir(), allowed)
+        for profile in (root / "configs").glob("*.yaml"):
+            self.assertIn(f"configs/{profile.name}", allowed)
+
+
 @unittest.skipUnless(shutil.which("flock") and shutil.which("bash"), "Linux deployment tools")
 class DeploymentTests(unittest.TestCase):
     def setUp(self):
@@ -109,6 +124,19 @@ exit "${FAKE_STATUS:-0}"
         self.env["PX_TAG"] = "default"
         self.assertEqual(self.invoke("full", "sample")[1].config, Path("/app/configs/t4.yaml"))
 
+    def test_languages(self):
+        self.env["PX_LANGUAGES"] = "kn en"
+        for action in ("replay", "full", "control", "batch", "verify"):
+            with self.subTest(action=action):
+                _, args = self.invoke(action, *([] if action == "verify" else ["sample"]))
+                self.assertEqual(args.languages, ["kn", "en"])
+        # The option takes several values, so nothing may follow it.
+        self.assertEqual(self.invoke("asr", "sample")[1][-3:], ["--languages", "kn", "en"])
+        for bad in ("hindi", "hi,en", "hi  en", " hi", "en; true"):
+            with self.subTest(bad=bad):
+                self.env["PX_LANGUAGES"] = bad
+                self.assertIn("PX_LANGUAGES", self.invoke("full", "sample", fail=True))
+
     def test_capacity_checks_are_independent(self):
         cases = (
             ({"FAKE_BUSY": "4242"}, "Another process", None),
@@ -187,7 +215,10 @@ exit "${FAKE_STATUS:-0}"
             self.assertEqual(args.asr_dir, "/asr")
             self.assertNotIn("HF_TOKEN", flags)
             self.assertEqual(flags[flags.index("--network") + 1], "none")
-            if action != "verify":
+            if action == "verify":
+                # The profile decides which models are checked.
+                self.assertEqual(args.assets, [])
+            else:
                 self.assertIsNone(args.chunks)
                 self.assertEqual(args.batch_size, {"control": 1, "batch": 2}.get(action))
                 self.assertEqual(args.vad, "energy" if action == "control" else None)

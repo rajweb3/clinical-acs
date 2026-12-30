@@ -24,10 +24,18 @@ def offline():
 
 def location(cfg, key):
     if key not in LOCK:
-        raise ValueError("Unknown asset")
+        raise ValueError("Unknown model name. Run 'parrotletx verify --help' for the list")
     if key == "parrotlet" and cfg.asr_dir:
         return Path(cfg.asr_dir).expanduser().resolve()
     return Path(cfg.models).expanduser().resolve() / key
+
+
+def required(cfg):
+    """Locked models that a profile uses, in stage order."""
+    keys = ["parrotlet"] if cfg.asr == "parrotlet" else []
+    if cfg.alignment == "wav2vec2":
+        keys.extend(cfg.languages)
+    return keys + [cfg.diarization] * (cfg.diarization in LOCK)
 
 
 def verify(cfg, key):

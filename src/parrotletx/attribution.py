@@ -82,6 +82,7 @@ def assign_word_speakers(words, timeline, *, min_coverage=0.6, min_margin=0.2):
                 overlap,
                 coverage,
                 margin=(first - second) / length,
+                leading=speaker if first > second else None,
             )
         )
     return results

@@ -14,11 +14,13 @@ import numpy as np
 from .alignment.wav2vec2 import unresolved
 from .attribution import assign_word_speakers
 from .audio import load_audio
+from .batching import script_flags
 from .config import Settings
+from .diarization.nemotron import speaker_library
 from .models import LOCK
 from .provenance import ASR_SETTINGS, recognized, replayed
 from .schema import RATE, Chunk, FailedWindow, Span, Timeline, Turn, Word
-from .session import make_session, partial_text
+from .session import exports, make_session
 from .storage import WINDOWS, Checkpoints, digest, discard_leftovers, locked, read, write
 from .transcribe import parse_chunks, parse_failed
 from .version import __version__
@@ -116,13 +118,17 @@ def run_pipeline(
         # Public settings must survive a JSON round-trip without changing types.
         public["languages"] = list(cfg.languages)
         runtime = software()
+        speaker_runtime = {}
+        if cfg.diarization == "nemotron":
+            # Fail before recognition starts, not after it.
+            speaker_runtime = {"transformers": speaker_library()}
         used = {}
         flags = []
         failed = []
         regions = None
         with TemporaryDirectory(dir=folder, prefix=".worker-") as tmp:
 
-            def stage(name, inputs, keys, assets=(), **options):
+            def stage(name, inputs, keys, assets=(), libraries=None, **options):
                 if getattr(cfg, name) in registry:
                     assets = ()
                 for key in assets:
@@ -130,7 +136,7 @@ def run_pipeline(
                 spec = dict(
                     audio=fingerprint,
                     version=__version__,
-                    runtime=runtime,
+                    runtime={**runtime, **(libraries or {})},
                     revision=registry_revision,
                     device=cfg.device,
                     inputs=digest(inputs),
@@ -189,17 +195,20 @@ def run_pipeline(
                 chunks = []
                 result = None
                 if plan["windows"]:
+                    keys = ["asr", "batch_size", "max_tokens", "precision", "script_lock"]
+                    if cfg.script_lock:
+                        # Without the lock these languages only select word timing models.
+                        keys.append("languages")
                     result = stage(
                         "asr",
                         plan["windows"],
-                        ["asr", "batch_size", "max_tokens", "precision"],
+                        keys,
                         ["parrotlet"],
                         # A failed window is retried on resume, never served from cache.
                         reusable=lambda data: not data["failed"],
                     )
-                    chunks = [
-                        Chunk(c["id"], Span(**c["span"]), c["text"]) for c in result["chunks"]
-                    ]
+                    chunks = [Chunk(**{**c, "span": Span(**c["span"])}) for c in result["chunks"]]
+                    flags.extend(script_flags(chunks))
                     failed = [
                         FailedWindow(f["id"], Span(**f["span"]), f["reason"])
                         for f in result["failed"]
@@ -218,7 +227,7 @@ def run_pipeline(
                 rows = stage(
                     "alignment",
                     [asdict(c) for c in chunks],
-                    ["alignment", "languages", "min_token_score"],
+                    ["alignment", "languages", "min_token_score", "word_times"],
                     cfg.languages,
                 )
                 words = [
@@ -227,7 +236,13 @@ def run_pipeline(
             else:
                 words = [w for c in chunks for w in unresolved(c, "disabled")]
             if chunks and cfg.diarization != "none":
-                result = stage("diarization", [], ["diarization", "num_speakers"], ["pyannote"])
+                result = stage(
+                    "diarization",
+                    [],
+                    ["diarization", "num_speakers"],
+                    [cfg.diarization],
+                    speaker_runtime,
+                )
                 timeline = Timeline(
                     _deserialize_turns(result["regular"]), _deserialize_turns(result["exclusive"])
                 )
@@ -243,6 +258,7 @@ def run_pipeline(
         provenance = {
             "package": __version__,
             "runtime": runtime,
+            "speaker_runtime": speaker_runtime,
             "settings": public,
             "models": used,
             "registry_revision": registry_revision,
@@ -292,14 +308,11 @@ def run_pipeline(
             source=source,
         )
         write(folder / "benchmark.json", report)
-        # A partial text never uses the name that consumers read as a full transcript.
-        exports = {"transcript.txt": session["transcript"]}
-        if failed:
-            exports = {"transcript.partial.txt": partial_text(session)}
-        for name in {"transcript.txt", "transcript.partial.txt"} - set(exports):
-            (folder / name).unlink(missing_ok=True)
-        for name, text in exports.items():
-            write(folder / name, text)
+        for name, text in exports(session).items():
+            if text is None:
+                (folder / name).unlink(missing_ok=True)
+            else:
+                write(folder / name, text)
         write(folder / "session.json", session)
         write(
             marker,

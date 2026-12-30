@@ -2,15 +2,21 @@
 
 Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local Git repository contains the starter baseline and implementation history. There is no remote configured. Keep private AWS inputs outside the checkout.
 
+## Changes in 0.4.0
+
+Four options, all off by default. `configs/t4.yaml` keeps the behavior of 0.3.1 and `configs/clinic.yaml` turns the options on. Read the [changelog](../CHANGELOG.md), then the script lock, extended timing and speaker model sections of the [architecture](ARCHITECTURE.md). The next step is a T4 run with the clinic profile on a Hindi-English and an English recording. Change a default only after both pass. Kannada needs its own recording and timing model.
+
+Still deferred: aligning both languages of a window in one pass, timing words with one unsupported letter, primary speakers during slight overlap, decoder confidence, keeping models loaded between recordings, a range for the number of speakers, stale flags after replay and hash-locked dependencies.
+
 ## Changes in 0.3.1
 
-Reliability only. Read the [changelog](../CHANGELOG.md) and the window checkpoint section of the [architecture](ARCHITECTURE.md). No detection, decoding, alignment, diarization or assignment rule changed. Stage cache keys use the new package version, so resuming an older run directory recomputes it. The host memory requirement is an estimate. Measure it on the first T4 run.
+Reliability only. Read the [changelog](../CHANGELOG.md) and the window checkpoint section of the [architecture](ARCHITECTURE.md). No detection, decoding, alignment, diarization or assignment rule changed. Stage cache keys use the new package version, so resuming an older run directory recomputes it. The host memory requirement is a cautious limit. The measured peak on the T4 host was about 4.1 GiB.
 
-Reviewed but deliberately deferred: timing words with one unsupported letter, second-language retries next to numbers or punctuation, primary speakers during slight overlap, grouping of untimed words, decoder confidence, longer windows, stale flags after replay and hash-locked dependencies.
+Deferred at that time: timing words with one unsupported letter, second-language retries next to numbers or punctuation, grouping of untimed words and longer windows. 0.4.0 covers the last three.
 
 ## Changes in 0.3.0
 
-Start with the [Python API](ASR_API.md) and `tests/test_asr_api.py`. The new in-process recognizer reuses weights and returns a fingerprinted ASR result. The full runner accepts that result after the recognizer closes. Keep the earlier CLI, low-level functions and session schema compatible. Stage cache keys now use the 0.3.0 package version. Use a fresh run directory when preserving the earlier baseline. The speaker labels and T4 performance of the full checkpoint are still unverified.
+Start with the [Python API](ASR_API.md) and `tests/test_asr_api.py`. The new in-process recognizer reuses weights and returns a fingerprinted ASR result. The full runner accepts that result after the recognizer closes. Keep the earlier CLI, low-level functions and session schema compatible. Stage cache keys now use the 0.3.0 package version. Use a fresh run directory when preserving the earlier baseline. T4 results are in the [validation record](VALIDATION.md).
 
 ## Suggested first task
 

@@ -9,8 +9,9 @@ from pathlib import Path
 
 from . import load_audio, load_chunks
 from .config import Settings
+from .diarization.nemotron import speaker_library
 from .errors import explain
-from .models import LOCK, fetch, verify
+from .models import LOCK, fetch, required, verify
 from .pipeline import run_pipeline, software
 from .resources import survey
 from .schema import RATE
@@ -29,6 +30,12 @@ def parser():
         p.add_argument("--config", type=Path)
         p.add_argument("--models", help="Directory of pinned checkpoints")
         p.add_argument("--asr-dir", help="Verified existing Parrotlet snapshot")
+        p.add_argument(
+            "--languages",
+            nargs="+",
+            choices=["hi", "kn", "en"],
+            help="Languages spoken in the recording, for word timing and the script lock",
+        )
 
     p = subs.add_parser("inspect", help="Check audio and optional transcript bounds")
     p.add_argument("audio")
@@ -39,12 +46,14 @@ def parser():
     for action in ["verify", "fetch"]:
         p = subs.add_parser(
             action,
-            help="Verify local model files"
+            help="Verify local model files. Without names, all that the profile uses"
             if action == "verify"
             else "Download selected locked assets",
         )
         profile(p)
-        p.add_argument("assets", choices=list(LOCK), nargs="+")
+        # argparse checks an empty list against the choices, so verify checks names itself.
+        names = {"nargs": "*"} if action == "verify" else {"nargs": "+", "choices": list(LOCK)}
+        p.add_argument("assets", metavar="asset", help=", ".join(LOCK), **names)
     p = subs.add_parser("run", help="Run or replay one recording")
     profile(p)
     p.add_argument("audio")
@@ -54,7 +63,16 @@ def parser():
     )
     p.add_argument("--resume", action="store_true")
     p.add_argument("--device", choices=["cuda", "cpu"])
-    p.add_argument("--languages", nargs="+", choices=["hi", "kn", "en"])
+    p.add_argument(
+        "--script-lock",
+        action=argparse.BooleanOptionalAction,
+        help="Write only Latin letters and the letters of the selected languages",
+    )
+    p.add_argument(
+        "--word-times",
+        choices=["strict", "extended"],
+        help="extended also keeps weak word times, marked as weak",
+    )
     p.add_argument("--batch-size", type=int)
     p.add_argument("--num-speakers", type=int)
     p.add_argument("--vad", choices=["energy", "silero"])
@@ -64,6 +82,7 @@ def parser():
         help="partial records windows without usable text and leaves the run incomplete",
     )
     p.add_argument("--no-align", action="store_const", const="none", dest="alignment")
+    p.add_argument("--diarization", choices=["pyannote", "nemotron"], help="Speaker model")
     p.add_argument("--no-diarize", action="store_const", const="none", dest="diarization")
     p = subs.add_parser("evaluate", help="Score a session against human reference JSON")
     p.add_argument("session")
@@ -139,14 +158,20 @@ def execute(args):
                 problems.append("PyTorch is not installed. Use --device cpu for replay only")
         if not report["ffmpeg"]:
             problems.append("FFmpeg is not installed")
+        if cfg.diarization == "nemotron":
+            try:
+                report["speaker_transformers"] = speaker_library()
+            except ImportError as exc:
+                problems.append(str(exc))
         return {**report, **measured, "ready": not problems, "problems": problems}
     if args.command == "fetch":
         fetch(cfg, args.assets)
         return {"verified": args.assets}
     if args.command == "verify":
-        for k in args.assets:
+        assets = args.assets or required(cfg)
+        for k in assets:
             verify(cfg, k)
-        return {"verified": args.assets}
+        return {"verified": assets}
     session = run_pipeline(args.audio, args.out, cfg, chunks_path=args.chunks, resume=args.resume)
     return {"status": session["status"], "session_id": session["session_id"], **session["summary"]}
 

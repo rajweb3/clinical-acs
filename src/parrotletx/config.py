@@ -44,6 +44,8 @@ class Settings:
     failure_policy: str = "strict"
     asr_min_free_gpu_gib: float | None = None
     asr_min_free_ram_gib: float | None = None
+    script_lock: bool = False
+    word_times: str = "strict"
 
     def __post_init__(self):
         if not isinstance(self.languages, (tuple, list)) or any(
@@ -75,6 +77,10 @@ class Settings:
                     raise ValueError(f"Invalid memory requirement {field.name}")
         if self.failure_policy not in {"strict", "partial"}:
             raise ValueError("Use failure_policy strict or partial")
+        if type(self.script_lock) is not bool:
+            raise ValueError("Use script_lock true or false")
+        if self.word_times not in {"strict", "extended"}:
+            raise ValueError("Use word_times strict or extended")
         if self.device not in {"cpu", "cuda"} or self.precision not in {"bfloat16", "float32"}:
             raise ValueError("Use cpu or cuda with bfloat16 or float32")
         if max(self.padding_ms, self.turn_gap_ms, self.merge_gap_ms) > 30000:
@@ -90,12 +96,14 @@ class Settings:
             (self.vad, ("silero", "energy")),
             (self.asr, ("parrotlet",)),
             (self.alignment, ("wav2vec2", "none")),
-            (self.diarization, ("pyannote", "none")),
+            (self.diarization, ("pyannote", "nemotron", "none")),
         ]:
             if provider not in options and not re.fullmatch("custom_[a-z0-9_]+", provider):
                 raise ValueError("Unsupported profile provider")
         if self.diarization == "none" and self.num_speakers is not None:
             raise ValueError("num_speakers requires diarization")
+        if self.diarization == "nemotron" and self.num_speakers is not None:
+            raise ValueError("nemotron counts the speakers itself. Remove num_speakers")
 
     @classmethod
     def load(cls, path=None, **options):

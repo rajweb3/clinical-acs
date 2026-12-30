@@ -25,6 +25,8 @@ class Chunk:
     id: str
     span: Span
     text: str
+    # The recognizer wanted letters outside the selected languages. Listen to this window.
+    script_limited: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,12 +55,16 @@ class Word:
     status: str = "aligned"
     score: float | None = None
     model: str | None = None
+    # Timed, although at least one letter had acoustic evidence below the configured floor.
+    weak: bool = False
 
     def __post_init__(self):
         if self.score is not None and not 0 <= self.score <= 1:
             raise ValueError("Invalid alignment confidence")
         if (self.span is not None) != (self.status == "aligned"):
             raise ValueError("Timing and alignment status disagree")
+        if self.weak and self.span is None:
+            raise ValueError("Only a timed word can have weak timing")
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,8 @@ class Attribution:
     coverage: float
     role: str = "unknown"
     margin: float = 0.0
+    # Speaker with the most evidence, also when it was too little to assign. None for a tie.
+    leading: str | None = None
 
 
 class VAD(Protocol):

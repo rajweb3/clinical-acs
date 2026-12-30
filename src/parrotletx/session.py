@@ -2,8 +2,9 @@
 
 import re
 from collections import Counter
+from itertools import groupby
 
-from .schema import RATE
+from .schema import RATE, Span
 from .transcribe import group_turns
 
 
@@ -14,6 +15,104 @@ def bounds(span):
         start_seconds=span.start / RATE if span else None,
         end_seconds=span.end / RATE if span else None,
     )
+
+
+# After a longer silence the same speaker starts a new line.
+LINE_GAP = 5 * RATE
+
+
+def conversation_lines(assigned, chunks, turns=(), failed=()):
+    """Group words into lines of (speaker, words, uncertain words). Never choose a speaker.
+
+    A word without a speaker stays inside a line only if the same speaker is known shortly
+    before and after it and no other voice has more of it. A short reply such as "no" must
+    not disappear in the other person's line. Everywhere else it gets a line of its own.
+
+    Inside a line it is uncertain, unless that person spoke without a break around it and
+    nobody else did. This keeps untimed numbers in a dose free of a misleading mark.
+    A lone punctuation mark has no speaker to find and stays with the words before it.
+    """
+    part = {c.id: sum(f.span.start < c.span.start for f in failed) for c in chunks}
+    lines = []
+    waiting = []
+    current = None
+
+    def close():
+        if waiting:
+            lines.append((None, list(waiting), list(waiting)))
+            waiting.clear()
+
+    def alone(speaker, start, end):
+        near = [t for t in turns if t.span.start <= end and t.span.end >= start]
+        return all(t.speaker == speaker for t in near) and any(
+            t.span.start <= start and t.span.end >= end for t in near
+        )
+
+    for item in assigned:
+        if part[item.word.chunk_id] != current:
+            # Never join words across an interval that has no text.
+            close()
+            current, last = part[item.word.chunk_id], None
+        if item.speaker_id is None:
+            silent = item.word.status == "punctuation" and last is not None and not waiting
+            (lines[-1][1] if silent else waiting).append(item)
+            continue
+        same = last is not None and last.speaker_id == item.speaker_id
+        same = same and item.word.span.start - last.word.span.end <= LINE_GAP
+        if same and all(w.leading in (None, item.speaker_id) for w in waiting):
+            if not alone(item.speaker_id, last.word.span.end, item.word.span.start):
+                lines[-1][2].extend(waiting)
+            lines[-1][1].extend([*waiting, item])
+            waiting.clear()
+        else:
+            close()
+            lines.append((item.speaker_id, [item], []))
+        last = item
+    close()
+    return lines
+
+
+def _stamp(seconds):
+    return "--:--" if seconds is None else f"{int(seconds) // 60:02}:{int(seconds) % 60:02}"
+
+
+def conversation_text(session):
+    """Readable export. [? ...] marks words inside a line that another voice may have said."""
+    words = {w["word_id"]: w for w in session["words"]}
+    starts = {c["chunk_id"]: c["start_sample"] for c in session["chunks"]}
+    failed = session["failed_intervals"]
+    rows = [
+        (row["start_sample"], f"[NOT TRANSCRIBED {_stamp(row['start_seconds'])}, {row['reason']}]")
+        for row in failed
+    ]
+    for line in session["conversation"]:
+        uncertain = set(line["uncertain_word_ids"]) if line["speaker_id"] else set()
+        parts = []
+        for key, run in groupby(line["word_ids"], uncertain.__contains__):
+            text = " ".join(words[i]["text"] for i in run)
+            parts.append(f"[? {text}]" if key else text)
+        name = line["speaker_id"] or "UNKNOWN"
+        text = f"[{_stamp(line['start_seconds'])}] {name}: {' '.join(parts)}"
+        rows.append((starts[words[line["word_ids"][0]]["chunk_id"]], text))
+    title = "Speaker labels are automatic. In [? ...] the speaker is not certain."
+    if failed:
+        title = f"INCOMPLETE. Untranscribed intervals: {len(failed)}. Do not finalize. {title}"
+    return "\n".join([title, *(text for _, text in sorted(rows, key=lambda row: row[0]))])
+
+
+def exports(session):
+    """Text files of a run. None means that the file must not exist.
+
+    A partial text never uses the name that consumers read as a full transcript.
+    """
+    failed = session.get("failed_intervals")
+    talk = conversation_text(session) if session.get("conversation") else None
+    return {
+        "transcript.txt": None if failed else session["transcript"],
+        "transcript.partial.txt": partial_text(session) if failed else None,
+        "conversation.txt": None if failed else talk,
+        "conversation.partial.txt": talk if failed else None,
+    }
 
 
 def partial_text(session):
@@ -75,6 +174,7 @@ def make_session(
                     alignment_score=w.score,
                     alignment_model=w.model,
                     score_type="min_token_mean_probability" if w.score is not None else None,
+                    weak_timing=w.weak,
                     speaker_id=item.speaker_id,
                     speaker_reason=item.reason,
                     role="unknown",
@@ -85,9 +185,11 @@ def make_session(
                 )
             )
             if w.span is None:
-                review.append(dict(word_id=word_id, chunk_id=w.chunk_id, issue=w.status))
-            elif item.speaker_id is None:
-                review.append(dict(word_id=word_id, chunk_id=w.chunk_id, issue=item.reason))
+                # A lone comma or full stop has no sound, so there is nothing to check.
+                issues = [w.status] if w.status != "punctuation" else []
+            else:
+                issues = ["weak_timing"] * w.weak + [item.reason] * (item.speaker_id is None)
+            review.extend(dict(word_id=word_id, chunk_id=w.chunk_id, issue=x) for x in issues)
         for m in re.finditer("<is>", chunk.text):
             review.append(
                 dict(
@@ -104,8 +206,6 @@ def make_session(
         first, last = group[0], group[-1]
         span = None
         if first.word.span and last.word.span:
-            from .schema import Span
-
             span = Span(first.word.span.start, last.word.span.end)
         turns.append(
             dict(
@@ -114,6 +214,22 @@ def make_session(
                 word_ids=[word_ids[id(item)] for item in group],
                 text=" ".join(item.word.text for item in group),
                 **bounds(span),
+            )
+        )
+
+    talk = []
+    for speaker, group, unsure in conversation_lines(assigned, chunks, timeline.regular, failed):
+        timed = [item.word.span for item in group if item.word.span]
+        talk.append(
+            dict(
+                speaker_id=speaker,
+                role="unknown",
+                word_ids=[word_ids[id(item)] for item in group],
+                uncertain_word_ids=[
+                    word_ids[id(item)] for item in unsure if item.word.status != "punctuation"
+                ],
+                text=" ".join(item.word.text for item in group),
+                **bounds(Span(timed[0].start, timed[-1].end) if timed else None),
             )
         )
 
@@ -147,11 +263,14 @@ def make_session(
         speaker_turns=serialize(timeline.regular),
         exclusive_turns=serialize(timeline.exclusive),
         utterances=turns,
+        # Without any known speaker there is no conversation to show.
+        conversation=talk if any(item.speaker_id for item in assigned) else [],
         review_flags=review,
         documents=[],
         summary=dict(
             words=len(rows),
             timed=timed,
+            weak_timing=sum(w["weak_timing"] for w in rows),
             assigned=sum(w["speaker_id"] is not None for w in rows),
             alignment_counts=dict(counts),
             speakers=len({s.speaker for s in timeline.regular}),

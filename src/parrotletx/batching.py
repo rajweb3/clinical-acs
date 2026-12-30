@@ -7,6 +7,11 @@ from .errors import WindowFailure
 from .schema import RATE, Chunk, FailedWindow
 
 
+def script_flags(chunks):
+    """Review flags for windows in which the script lock changed the recognizer's choice."""
+    return [dict(chunk_id=c.id, issue="script_limited") for c in chunks if c.script_limited]
+
+
 def transcribe_windows(
     audio,
     windows,
@@ -73,7 +78,7 @@ def transcribe_windows(
             if not outputs[key].strip():
                 reasons[key] = "empty_transcript"
                 continue
-            done[key] = Chunk(key, span, outputs[key])
+            done[key] = Chunk(key, span, outputs[key], key in getattr(asr, "limited", ()))
             if store is not None:
                 store.save(done[key], len(batch))
         if not reasons:

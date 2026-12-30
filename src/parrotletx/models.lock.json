@@ -246,5 +246,23 @@
         "git_blob": "addb319892122ba2e7ddb4d01e0c87c4833dab38"
       }
     }
+  },
+  "nemotron": {
+    "id": "nvidia/Nemotron-3-Diarization",
+    "revision": "52a432672732425e4c19765b9fec9b5810e6f4ba",
+    "files": {
+      "config.json": {
+        "size": 1458,
+        "git_blob": "d09665951c8d48abe9c74626cd39fbfd615297fe"
+      },
+      "model.safetensors": {
+        "size": 396954592,
+        "sha256": "c074d86335b3b794f8fa5edc25594558f128bdb3914d27806a3a5a2e44963cb6"
+      },
+      "processor_config.json": {
+        "size": 623,
+        "git_blob": "5779fbbbb8401983be84e0b4f09a236ad8227dfe"
+      }
+    }
   }
 }

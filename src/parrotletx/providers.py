@@ -35,7 +35,11 @@ def aligner(cfg, lang):
     ):
         raise ValueError("Incompatible CTC checkpoint or tokenizer")
     return Wav2Vec2Aligner(
-        processor, model.to(cfg.device), min_score=cfg.min_token_score, language=lang
+        processor,
+        model.to(cfg.device),
+        min_score=cfg.min_token_score,
+        language=lang,
+        extended=cfg.word_times == "extended",
     )
 
 
@@ -52,4 +56,16 @@ def diarizer(cfg):
     return PyannoteDiarizer(pipeline, cfg.num_speakers)
 
 
-DEFAULTS = {"silero": vad, "parrotlet": asr, "wav2vec2": aligner, "pyannote": diarizer}
+def nemotron(cfg):
+    from .diarization.nemotron import load_nemotron
+
+    return load_nemotron(location(cfg, "nemotron"), cfg.device)
+
+
+DEFAULTS = {
+    "silero": vad,
+    "parrotlet": asr,
+    "wav2vec2": aligner,
+    "pyannote": diarizer,
+    "nemotron": nemotron,
+}

@@ -1,6 +1,6 @@
 # AWS pilot runbook
 
-Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The new container has not been tested on the T4.
+Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The 0.3.1 container ran on the T4. The 0.4.0 container has not been tested there.
 
 ## 1. Verify resources first
 
@@ -11,7 +11,7 @@ ls -lh ~/parrotlet/{sambhu1,sambhu2}.{wav,json}
 ls -ld ~/parrotlet/model/{encoder,projector,decoder}
 ```
 
-Verify free VRAM and host memory and check the filesystem used by Docker. A historical reading of 5.9 GiB free at root is insufficient headroom for the planned image build. Recheck current storage, allocate space for image layers, build cache and outputs, and allow for a second image during upgrades. The default Hindi, English and speaker assets need about 1.67 GB of model files beyond the existing ASR checkpoint. Kannada adds about 1.26 GB. These numbers exclude Docker, temporary files and the free-space reserve. Do not prune unrelated resources.
+Verify free VRAM and host memory and check the filesystem used by Docker. A historical reading of 5.9 GiB free at root is insufficient headroom for the planned image build. Recheck current storage, allocate space for image layers, build cache and outputs, and allow for a second image during upgrades. The default Hindi, English and speaker assets need about 1.67 GB of model files beyond the existing ASR checkpoint. Kannada adds about 1.26 GB and the Nemotron speaker model about 0.4 GB. The 0.3.1 image used 13.6 GB on disk. The 0.4.0 image adds an estimated 0.2 GB. These numbers exclude Docker, temporary files and the free-space reserve. Do not prune unrelated resources.
 
 ## 2. Build the image
 
@@ -41,12 +41,13 @@ Before `asr`, `full`, `control` and `batch`, the helper checks the GPU and host 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PX_MIN_GPU_MIB` | 12288 | Free GPU memory required to load the recognizer. The measured peak was 10.76 GiB |
-| `PX_MIN_RAM_MIB` | 10240 | Available host memory required. An estimate from the 8 GiB decoder, not a measurement |
+| `PX_MIN_RAM_MIB` | 10240 | Available host memory required. A cautious limit. The measured peak on the T4 host was about 4.1 GiB |
 | `PX_ALLOW_SHARED_GPU` | 0 | Set to 1 to run next to another GPU process |
 | `PX_MEMORY` | 13g | Container memory limit. Keep it above the host requirement and below physical memory |
 | `PX_CONFIG` | none | Absolute path of a YAML profile that replaces the one in the image |
+| `PX_LANGUAGES` | from the profile | Languages of the recording, for example `"hi en"`. Selects the word timing models and the letters of the script lock |
 
-The runner repeats the memory check inside the container using the limits in the profile. Adjust both when changing them. Record the host memory peak on the first T4 run and update the estimate.
+The runner repeats the memory check inside the container using the limits in the profile. Adjust both when changing them.
 
 ### Use another profile without rebuilding
 
@@ -55,6 +56,20 @@ cp configs/t4.yaml "$HOME/t4-short.yaml"
 # Edit limit_seconds, target_seconds, max_tokens or failure_policy in the copy.
 PX_CONFIG="$HOME/t4-short.yaml" PX_TAG=short01 bash deploy/ec2.sh full sambhu1
 ```
+
+### Use the clinic profile
+
+[configs/clinic.yaml](../configs/clinic.yaml) turns on the script lock, extended word times and the Nemotron speaker model, and merges speech across pauses of up to 5 seconds. Use a new tag, so that earlier results stay available for comparison.
+
+```bash
+export PX_CONFIG="$PWD/configs/clinic.yaml"
+bash deploy/ec2.sh doctor
+PX_LANGUAGES="hi en" bash deploy/ec2.sh verify
+PX_LANGUAGES="hi en" PX_TAG=clinic01 bash deploy/ec2.sh full visit-hindi
+PX_LANGUAGES="en" PX_TAG=clinic01 bash deploy/ec2.sh full visit-english
+```
+
+`verify` without names checks every model that the profile and languages use. Kannada needs `bash deploy/ec2.sh fetch kn` first. Read `conversation.txt` in each run directory next to the audio.
 
 The profile is mounted read-only. Model paths in it are replaced by the container paths. `control` and `batch` still set their own segmentation and batch size.
 
@@ -72,6 +87,8 @@ Confirm model usage terms, accept the [Community-1 access conditions](https://hu
 )
 bash deploy/ec2.sh verify
 ```
+
+The Nemotron speaker model has no access condition. Fetch it without a token with `bash deploy/ec2.sh fetch nemotron`.
 
 Verification checks the existing ASR snapshot under `~/parrotlet/model` without modifying it. The independent model store defaults to `~/parrotletx-models`. Override `PX_DATA`, `PX_MODELS` or `PX_RUNS` with absolute paths to relocate these directories. The model-fetch action does not need access to any audio. The offline run action does not use the token.
 

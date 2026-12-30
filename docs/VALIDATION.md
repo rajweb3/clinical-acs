@@ -1,5 +1,77 @@
 # Validation record
 
+## 0.4.0 · 31 December 2026
+
+Four options, all off by default. Per-test results are in the [test evidence](evidence/0.4.0-tests.txt).
+
+| Environment (macOS arm64, CPU) | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Python 3.11.18, source, model and speaker libraries | 145 | 0 | 0 |
+| Python 3.10.22, source, model libraries | 144 | 0 | 1 |
+| Python 3.12.10, source, model and speaker libraries | 145 | 0 | 0 |
+| Python 3.11.18, installed wheel, model and speaker libraries | 145 | 0 | 0 |
+| Python 3.11.18, installed wheel, required dependencies only | 123 | 0 | 22 |
+
+The speaker library needs Python 3.11, so its test is skipped on 3.10. 35 single changes that each disable one new safeguard were applied in a temporary copy, and every one failed at least one test. Linux builds exist for every package in `deploy/speaker.lock`.
+
+### Real timing and speaker models on public recordings
+
+The pinned Hindi, English and Kannada timing models and the pinned Nemotron model ran in real workers through the command line. The text was given, so these runs say nothing about recognition.
+
+**Clean read speech.** Six clips per set from [FLEURS](https://huggingface.co/datasets/google/fleurs), alternating between female and male readers with 0.4 second pauses. Sets last 43 to 47 seconds.
+
+| Set | Words | Timed, strict | Timed, extended | Of these, weak | Inside the right clip | Right voice |
+|---|---:|---:|---:|---:|---:|---:|
+| English | 94 | 95% | 100% | 5 | 100% | 100% |
+| Hindi | 104 | 57% | 100% | 45 | 100% | 100% |
+| Kannada | 56 | 57% | 100% | 24 | 100% | 100% |
+| Hindi and English | 89 | 65% | 100% | 21 | 100% | 100% |
+| Kannada and English | 68 | 84% | 100% | 6 | 100% | 100% |
+
+This is an easy test. Nobody talks at the same time, and a time only had to fall inside its clip.
+
+**Three real two-person visits.** Public recordings from the [Eka Care evaluation dataset](https://huggingface.co/datasets/ekacare/eka-medical-asr-evaluation-dataset), 7.4 minutes and 1,487 words in Hindi and English, with the published human transcripts. Counts include 46 lone punctuation marks.
+
+| | Strict | Extended |
+|---|---:|---:|
+| Words with a time | 25% | 94% |
+| Words with a speaker | 24% | 85% |
+| Voices found in each visit | 2 | 2 |
+
+1,002 of the 1,394 extended times are weak. The speakers of these visits have no reference labels, so this is coverage, not accuracy. In one visit, 17 words lost their place because the English model left no audio for the Hindi words next to it. They stay untimed. Aligning both languages in one pass would address this.
+
+**One public Hindi-English clip of 70 seconds, with the text recognized on the T4.** Timed words rose from 48 to 172 of 177 and words with a speaker from 45 to 157. A user had confirmed the speakers and words of the first 26 seconds by ear. Of those 77 words, none changed speaker, and 8 confirmed ones are now marked uncertain because both people were speaking. Two weakly timed words later in the clip differ from the earlier preview.
+
+**Stability.** Six versions of this clip with small shifts, noise and volume changes were timed again. 18 of 119 Hindi words moved by more than 0.15 seconds in at least one version. 17 of these were marked weak.
+
+**Length.** The Nemotron model labeled 30 minutes of repeated audio in 24 seconds on the CPU with a peak of 1.4 GB of memory.
+
+**Script lock.** The filter was checked against the recognizer's real tokenizer. No token needed for ordinary English, Hindi or Kannada text is blocked. Real greedy decoding with random miniature models never produced a blocked token and left unaffected output unchanged.
+
+### T4 pilot of 0.3.1
+
+The operator built the 0.3.1 image on a g4dn.xlarge and ran it offline with the production weights. The recordings were public, synthetic, a call without clinical content, or the two earlier dictations.
+
+| Measurement | Result |
+|---|---|
+| GPU memory peak | 11,261 MiB |
+| Host memory peak, whole machine | 4,128 MiB |
+| Recognition of 197.6 seconds, `merge_gap_ms` 1000, 3000 and 5000 | 94.2, 59.9 and 48.7 seconds with 25, 12 and 8 windows |
+| Batch of two at 5000 | 74.7 seconds, and the text changed. Rejected |
+| Word error rate on the Hindi-English clip | 11.2%, or 8.6% when spelling variants count as equal. All medicine names were correct. About four short patient replies were missing |
+| English call, 8 windows | 2 windows came out in Hindi or Malayalam letters. A trial version of the script lock restored both to English with nearly the same words |
+| Community-1 on the Hindi-English clip | 0 of 12 short patient replies had the patient's voice |
+| Nemotron on the same clip, on a CPU | At least 9 of 12, with all 23 doctor phrases correct |
+
+One clip per language is too little for an accuracy claim. The word error rate comes from a single reference and was scored with this package.
+
+### Limits of this evidence
+
+- The 0.4.0 image, CUDA for the Nemotron model and the built-in script lock with the production recognizer have not run on the T4.
+- Kannada recognition has not been tested. Kannada timing was tested on clean read speech only.
+- The Nemotron model gave one synthetic recording a third voice after about 45 seconds. It has not been checked by ear on an English conversation.
+- No recording has reference word times or complete reference speaker turns, so there is no boundary error and no diarization error rate.
+
 ## 0.3.1 · 30 December 2026
 
 Reliability changes only. No recording, production weight, Docker runtime or GPU was used, so no accuracy, speed or memory figure changes. Per-test results are in the [test evidence](evidence/0.3.1-tests.txt).

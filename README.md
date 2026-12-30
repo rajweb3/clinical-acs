@@ -1,10 +1,10 @@
 # ParrotletX
 
-**Offline speech pipeline for Conversation Harness · 0.3.1 · Release candidate**
+**Offline speech pipeline for Conversation Harness · 0.4.0 · Release candidate**
 
 Turn a consultation recording into a reviewable session. Start from audio or replay saved ASR chunks against the original recording. Text is preserved when word timing or speaker identity cannot be resolved. Every session requires clinician review. Clinical notes and speaker roles are outside this package.
 
-**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. The full production weights together on the target GPU still require validation. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
+**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.3.1 ran on the target T4 with the production weights. The new options in 0.4.0 are off by default and still need their own T4 run. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
 
 ## Transcribe with one model load
 
@@ -20,7 +20,7 @@ with px.load_model("~/parrotlet/model") as model:
 print(result["status"], len(result["segments"]))
 ```
 
-After building the 0.3.1 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
+After building the 0.4.0 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
 
 The full text is in `result["text"]`. Read [the Python API guide](docs/ASR_API.md) for installation, model IDs, batching, optional language detection and passing a result directly into `run_pipeline`. See [the runnable example](examples/reuse_model.py) for timing two recordings without printing transcripts.
 
@@ -65,7 +65,32 @@ parrotletx run ~/parrotlet/sambhu1.wav --config configs/t4.yaml \
 
 Each recognized window is saved as soon as it finishes. If a run stops, repeat the command with `--resume` to continue at the first missing window. By default, a window without usable text stops the run. For a recording that must be reviewed despite a gap, use `--failure-policy partial`. See [failed windows](#failed-windows).
 
-Use `--chunks FILE` to skip recognition, `--languages kn en` for a provisioned Kannada and English pair, `--no-diarize` for alignment alone and `--resume` on the same directory for compatible completed stages. `--vad energy` reproduces the historical segmentation control. Use batch size one for the baseline. Run one GPU job at a time.
+Use `--chunks FILE` to skip recognition, `--no-diarize` for alignment alone and `--resume` on the same directory for compatible completed stages. `--vad energy` reproduces the historical segmentation control. Use batch size one for the baseline. Run one GPU job at a time.
+
+### Choose the language of the recording
+
+[configs/clinic.yaml](configs/clinic.yaml) is the candidate profile for the T4 pilot. [configs/t4.yaml](configs/t4.yaml) keeps the behavior of 0.3.1. Set the languages for each recording.
+
+| Conversation | Option | Text can use |
+|---|---|---|
+| English | `--languages en` | Latin letters |
+| Hindi, or Hindi and English | `--languages hi en` | Devanagari and Latin letters |
+| Kannada, or Kannada and English | `--languages kn en` | Kannada and Latin letters |
+
+```bash
+parrotletx run recording.wav --config configs/clinic.yaml --languages hi en \
+  --asr-dir ~/parrotlet/model --out runs/visit-1
+```
+
+The profile turns on three options. Each also works alone.
+
+| Option | Effect | Default |
+|---|---|---|
+| `--script-lock` | The recognizer can only write the letters in the table above. Without it, clear English speech sometimes came out in Hindi or Malayalam letters. A window that wanted other letters gets the review flag `script_limited` | Off |
+| `--word-times extended` | Keeps the time of a word with weak evidence and marks it `weak_timing`. Also times English words at the start or end of a window and next to numbers. Numbers stay untimed | `strict` |
+| `--diarization nemotron` | Speaker model that follows short replies better. It counts the speakers itself and needs [a separate library directory](docs/MODEL_SPECIFICATIONS.md#nemotron-speaker-model) | `pyannote` |
+
+Keep `en` in the list for Hindi and Kannada, because medicine names are usually written in English. The lock knows only these three languages. For a Marathi or Telugu recording, leave it off.
 
 ### Full pipeline in Python
 
@@ -88,6 +113,8 @@ The main guard is required for spawned workers. The package also exposes individ
 | `session.json` | Versioned transcript, words, turns, speaker evidence, review flags and model provenance |
 | `transcript.txt` | UTF-8 chunk text, joined with a single space and followed by one newline. Written only for a complete run |
 | `transcript.partial.txt` | Replaces `transcript.txt` in an incomplete run. Each gap is marked with its time and reason |
+| `conversation.txt` | One line per speaker turn, for reading. `[? ...]` marks words inside a line that another voice may have said. It says nothing about the words themselves. `UNKNOWN` lines have no known speaker. Written when at least one word has a speaker |
+| `conversation.partial.txt` | Replaces `conversation.txt` in an incomplete run and shows each gap |
 | `benchmark.json` | Counts, timing, checkpoint reuse, retries and GPU peaks when available |
 | `run.json`, stage JSON and `asr-windows/` | Private restart data. Treat these files as sensitive. Saved windows are removed once recognition is complete. |
 

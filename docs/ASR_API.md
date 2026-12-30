@@ -62,6 +62,18 @@ The return value is a JSON-compatible `TranscriptionResult`. Importing the packa
 
 The window end is exclusive. Word timing and speaker labels come from the downstream stages. No file is written by `transcribe`. Use a context manager or call `model.close()`. Calls on one handle are serial. Concurrent or reentrant calls fail with a busy error. Repeated close calls are safe. The handle releases its own references. Process isolation in the full runner remains preferable for enforcing GPU stage boundaries.
 
+### Keep the text in the letters of the clinic
+
+```python
+import parrotletx as px
+
+cfg = px.Settings(languages=("hi", "en"), script_lock=True)
+with px.load_model("~/parrotlet/model", config=cfg) as model:
+    result = model.transcribe("recording.wav")
+```
+
+Use `("en",)` for English and `("kn", "en")` for Kannada. A window in which the recognizer preferred other letters has the review flag `script_limited`. Listen to it before using its text. `result["provenance"]["script_lock"]` lists the languages, or is null when the lock was off. The setting is unrelated to the optional language detection below, which never changes text.
+
 ### Windows without usable text
 
 `transcribe` raises on the first window with empty text, a reached token limit or non-finite scores. To keep the remaining text, load the model with a profile that sets `failure_policy: partial`, for example `config=px.Settings(failure_policy="partial")`. The result then has `status` set to `partial` and one entry per gap in `failed_intervals`, with `chunk_id`, bounds in seconds and samples, and `reason`. Nothing is written to disk. A call without any usable text still raises.

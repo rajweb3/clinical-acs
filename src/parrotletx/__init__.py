@@ -5,7 +5,7 @@ from .asr import ASRPipeline, ParrotletASR, Segment, TranscriptionResult, load_m
 from .attribution import assign_word_speakers
 from .audio import load_audio
 from .config import Settings
-from .diarization import PyannoteDiarizer
+from .diarization import NemotronDiarizer, PyannoteDiarizer
 from .pipeline import run_pipeline
 from .storage import read_verified_run
 from .transcribe import align, group_turns, load_chunks, transcribe
@@ -26,6 +26,7 @@ __all__ = [
     "assign_word_speakers",
     "AlignmentRouter",
     "Wav2Vec2Aligner",
+    "NemotronDiarizer",
     "ParrotletASR",
     "PyannoteDiarizer",
     "SileroVAD",

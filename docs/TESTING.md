@@ -17,8 +17,11 @@ For the speech tests on Linux CPU, install the CPU pair and optional libraries f
 ```bash
 python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchaudio==2.9.1
 python -m pip install transformers==4.57.3 silero-vad==6.2.0
-OMP_NUM_THREADS=2 python -m unittest discover -s tests -v
+python -m pip install --no-deps --target ~/speaker-libs -r deploy/speaker.lock
+PARROTLETX_SPEAKER_LIBS=~/speaker-libs OMP_NUM_THREADS=2 python -m unittest discover -s tests -v
 ```
+
+Without `PARROTLETX_SPEAKER_LIBS` one test is skipped, the one that builds a miniature model with the real speaker library. Install that directory with the same Python version that runs the tests.
 
 Check the skipped count. Synthetic tests cover batch IDs and failure recovery, forced cuts, sample offsets, blank handling, impossible CTC paths, source-text invariants, a mixed-language retry with two real boundaries, conflicting speakers, nested intervals, evaluation metrics, privacy, stale inputs, changed settings and checkpoint corruption. The tensor suite checks one versus two clips using tiny freshly initialized models. Those tests establish mechanics only.
 
@@ -45,6 +48,17 @@ wait
 `tests/fixtures/release-0.3.0` was written by the released 0.3.0 code from one second of synthetic audio. Keep it unchanged to prove that older artifacts still load.
 
 Test classes are independent, so the slower ones can run at the same time, for example `python -m unittest test_recovery.PolicyTests` from `tests/`. The deployment tests need `flock` and are skipped on macOS.
+
+## Language, timing and speaker tests
+
+| File | What it covers |
+|---|---|
+| `tests/test_scripts.py` | Letters per language, the decoder filter in real greedy decoding, numerical guard order, finished batch rows, flags across resume and replay, and cache keys |
+| `tests/test_word_times.py` | Weak words, window edges, runs with numbers, punctuation, and that strict timing gives the earlier result. Both alignment routes get the same cases |
+| `tests/test_speakers.py` | The separate library. A stand-in package proves that only the speaker worker imports it, that its version invalidates the stage, and that a missing library stops the run before any stage |
+| `tests/test_conversation.py` | Lines for reading, short replies, ties, long silences, missing intervals and verification of the exported file |
+
+These tests use synthetic input. They show that the rules hold, not that times or speakers are correct on real speech. See the [validation record](VALIDATION.md) for the runs on public recordings.
 
 ## Real model tests
 
