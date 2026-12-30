@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from parrotletx.__main__ import parser
 
 
@@ -23,6 +25,15 @@ class ImageTests(unittest.TestCase):
                 self.assertIn(name + "/" * (root / name).is_dir(), allowed)
         for profile in (root / "configs").glob("*.yaml"):
             self.assertIn(f"configs/{profile.name}", allowed)
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_workflow_file_can_be_read(self):
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        steps = [step for job in jobs.values() for step in job["steps"]]
+        self.assertTrue(steps and all(("run" in s) != ("uses" in s) for s in steps))
+        self.assertTrue(any("deploy/speaker.lock" in s.get("run", "") for s in steps))
 
 
 @unittest.skipUnless(shutil.which("flock") and shutil.which("bash"), "Linux deployment tools")
