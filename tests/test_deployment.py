@@ -48,6 +48,13 @@ class DeploymentTests(unittest.TestCase):
             (self.inputs / ("sample" + suffix)).touch()
         fake = self.root / "docker"
         fake.write_text("""#!/bin/bash
+[[ -z "${FAKE_CALLS:-}" ]] || echo "$*" >> "$FAKE_CALLS"
+if [[ "$1" == container ]]; then
+  [[ -n "${FAKE_WORKER:-}" ]] || exit 1
+  echo "$FAKE_WORKER"; exit 0
+fi
+if [[ "$1" == stop || "$1" == rm || "$1" == logs ]]; then exit 0; fi
+if [[ "$*" == *" -d --name "* && -n "${FAKE_READY:-}" ]]; then echo '  "state": "ready",' > "$FAKE_READY"; fi
 [[ -z "${FAKE_LOG:-}" ]] || echo run >> "$FAKE_LOG"
 printf '%s\\0' "$@"
 exit "${FAKE_STATUS:-0}"
@@ -156,6 +163,83 @@ exit "${FAKE_STATUS:-0}"
             with self.subTest(bad=bad):
                 self.env["PX_LANGUAGES"] = bad
                 self.assertIn("PX_LANGUAGES", self.invoke("full", "sample", fail=True))
+
+    def run_helper(self, *args, **extra):
+        helper = Path(__file__).resolve().parents[1] / "deploy/ec2.sh"
+        env = {**self.env, "PX_QUEUE": str(self.root / "queue"), **extra}
+        return subprocess.run(["bash", str(helper), *args], capture_output=True, text=True, env=env)
+
+    def test_queue_commands_need_no_gpu_and_no_model(self):
+        # They must work while a worker uses the GPU and all of its memory.
+        busy = dict(FAKE_BUSY="4242", FAKE_GPU="100", PX_LANGUAGES="hi en")
+        done = self.run_helper("submit", "sample", **busy)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        flags = done.stdout.split("\0")[:-1]
+        self.assertFalse({"--gpus", "HF_TOKEN", "/models", "/asr"} & set(flags))
+        self.assertEqual(flags[flags.index("--network") + 1], "none")
+        self.assertIn(f"type=bind,src={self.inputs},dst=/audio,readonly", flags)
+        args = parser().parse_args(flags[flags.index("local-test") + 1 :])
+        self.assertEqual((args.audio, args.languages), (["/audio/sample.wav"], ["hi", "en"]))
+        self.assertFalse(args.again)
+        self.assertEqual((self.root / "queue").stat().st_mode & 0o777, 0o700)
+        self.assertIn("--again", self.run_helper("submit", "sample", PX_AGAIN="1").stdout)
+        for action in (["jobs"], ["jobs", "--json"], ["cancel", "sample-1a2b3c4d"]):
+            done = self.run_helper(*action, **busy)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            flags = done.stdout.split("\0")[:-1]
+            self.assertEqual(
+                parser().parse_args(flags[flags.index("local-test") + 1 :]).command, action[0]
+            )
+        for bad in (["submit"], ["submit", "../sample"], ["submit", "missing"]):
+            self.assertNotEqual(self.run_helper(*bad).returncode, 0)
+        self.assertIn("no queue", self.run_helper("jobs", PX_QUEUE=str(self.root / "none")).stderr)
+
+    def test_worker_starts_once_and_waits_until_it_is_ready(self):
+        calls, queue = self.root / "calls", self.root / "queue"
+        extra = dict(FAKE_CALLS=str(calls), FAKE_READY=str(queue / "worker.json"))
+        done = self.run_helper("worker", **extra)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("ready after", done.stdout)
+        (started,) = [x for x in calls.read_text().splitlines() if " -d " in x]
+        self.assertNotIn("--rm", started)
+        self.assertIn("--name parrotletx-worker", started)
+        for part in ("--network none", "--read-only", "--gpus device=0", "--memory 13g"):
+            self.assertIn(part, started)
+        for mount in (f"src={self.inputs},dst=/audio,readonly", f"src={queue},dst=/queue"):
+            self.assertIn(mount, started)
+        args = parser().parse_args(started.split("local-test ")[1].split())
+        self.assertEqual((args.command, args.drain), ("worker", False))
+        self.assertEqual(args.config, Path("/app/configs/clinic.yaml"))
+        self.assertEqual((args.queue, args.runs), (Path("/queue"), Path("/runs")))
+        done = self.run_helper("worker", FAKE_WORKER="true")
+        self.assertIn("already running", done.stderr)
+        self.assertEqual(done.returncode, 1)
+        # A container that ended is replaced. One that never becomes ready is reported.
+        done = self.run_helper("worker", **{**extra, "FAKE_WORKER": "false"})
+        self.assertIn("rm parrotletx-worker", calls.read_text())
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("did not start", self.run_helper("worker").stderr)
+        self.assertIn("Another process", self.run_helper("worker", FAKE_BUSY="42").stderr)
+        calls.unlink()
+        self.assertEqual(self.run_helper("stop", FAKE_CALLS=str(calls)).returncode, 0)
+        self.assertEqual(calls.read_text().split("\n")[0], "stop -t 60 parrotletx-worker")
+
+    def test_stability_run(self):
+        done = self.run_helper("stability", "sample=hi,en", "sample=kn", PX_JOBS="7")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        flags = done.stdout.split("\0")[:-1]
+        rest = flags[flags.index("local-test") + 1 :]
+        self.assertEqual(
+            rest[:3],
+            ["/app/examples/stability.py", "/audio/sample.wav=hi,en", "/audio/sample.wav=kn"],
+        )
+        self.assertEqual(rest[rest.index("--jobs") + 1], "7")
+        self.assertEqual(rest[rest.index("--config") + 1], "/app/configs/clinic.yaml")
+        self.assertIn("/runs/v041-full-{name}/session.json", rest)
+        self.assertTrue((self.root / "out/stability-test").is_dir())
+        for bad in ([], ["sample"], ["sample=xx"], ["missing=en"], ["a/b=en"]):
+            with self.subTest(bad=bad):
+                self.assertNotEqual(self.run_helper("stability", *bad).returncode, 0)
 
     def test_capacity_checks_are_independent(self):
         cases = (

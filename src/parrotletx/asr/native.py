@@ -88,9 +88,15 @@ class NativeASR:
         if self.ids.count(audio_id) != 1:
             raise ValueError("Expected one audio slot")
         self.position = self.ids.index(audio_id)
-        self.blocked = (
-            blocked_tokens(tokenizer.get_vocab(), cfg.languages) if cfg.script_lock else None
-        )
+        self._letters = {}
+        self.restrict(cfg.languages if cfg.script_lock else None)
+
+    def restrict(self, languages):
+        """Limit the next batches to the letters of these languages. None allows all letters."""
+        key = None if languages is None else tuple(sorted(languages))
+        if key is not None and key not in self._letters:
+            self._letters[key] = blocked_tokens(self.tokenizer.get_vocab(), key)
+        self.blocked = self._letters.get(key)
         # Windows of the latest batch in which the script lock changed the text.
         self.limited = frozenset()
 

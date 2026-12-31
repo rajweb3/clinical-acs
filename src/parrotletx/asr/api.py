@@ -1,10 +1,8 @@
 """In-process recognition for applications that reuse a model across recordings."""
 
-import gc
 import hashlib
 import os
-import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -19,7 +17,7 @@ from ..config import MAX_BATCH_SIZE, Settings
 from ..models import LOCK, location, verify
 from ..provenance import locked_languages, window_settings
 from ..providers import DEFAULTS
-from ..resources import require
+from ..resources import release_gpu, require
 from ..schema import RATE
 from ..vads.windows import plan_windows
 from ..version import __version__
@@ -193,10 +191,31 @@ class ASRPipeline:
             if self.closed:
                 return
             self._asr = self._vad = self._lid = None
-            gc.collect()
-            torch = sys.modules.get("torch")
-            if self._cfg.device == "cuda" and torch is not None and torch.cuda.is_initialized():
-                torch.cuda.empty_cache()
+            release_gpu()
+
+    def _select(self, cfg):
+        """Give the recognizer the letters of one recording. Nothing stays from the last one."""
+        if hasattr(self._asr, "restrict"):
+            self._asr.restrict(cfg.languages if cfg.script_lock else None)
+        elif cfg.script_lock:
+            raise ValueError("This recognizer has no script lock. Set script_lock to false")
+
+    @contextmanager
+    def lend(self, cfg):
+        """Lend the loaded detector and recognizer to one run of the full pipeline.
+
+        Settings that were fixed when the model was loaded must be the same in cfg.
+        """
+        with self._exclusive():
+            self._check_open()
+            fixed = ("asr", "vad", "device", "precision", "max_tokens")
+            same = all(getattr(cfg, k) == getattr(self._cfg, k) for k in fixed)
+            if not same or location(cfg, "parrotlet") != location(self._cfg, "parrotlet"):
+                raise ValueError(
+                    "The loaded model has other settings. Load it with the profile of the run"
+                )
+            self._select(cfg)
+            yield {cfg.vad: self._vad, cfg.asr: self._asr}
 
     def _predict(self, samples, windows):
         if self._lid is None:
@@ -220,9 +239,13 @@ class ASRPipeline:
         audio: Audio,
         batch_size: int | None = None,
         *,
+        languages: Sequence[str] | None = None,
         progress_callback: Callable[[float], None] | None = None,
     ) -> TranscriptionResult:
         """Decode a path or mono 16 kHz floating NumPy array.
+
+        languages overrides the loaded configuration for this recording only. With the script
+        lock, they decide which letters the text can use.
 
         The optional callback receives fractions in (0, 1] after completed
         batches. Results contain window bounds, never invented word times.
@@ -233,6 +256,11 @@ class ASRPipeline:
         with self._exclusive():
             self._check_open()
             cfg = self._cfg
+            if languages is not None:
+                if isinstance(languages, str):
+                    raise ValueError("languages must be a sequence of language codes")
+                cfg = replace(cfg, languages=tuple(languages))
+            self._select(cfg)
             size = cfg.batch_size if batch_size is None else batch_size
             if type(size) is not int or not 1 <= size <= min(
                 MAX_BATCH_SIZE, self._asr.max_batch_size

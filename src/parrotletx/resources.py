@@ -1,5 +1,8 @@
 """Independent host memory and GPU checks before a recognizer is loaded."""
 
+import gc
+import sys
+from contextlib import suppress
 from pathlib import Path
 
 GIB = 2**30
@@ -32,11 +35,30 @@ def host_free(proc="/proc", cgroup="/sys/fs/cgroup"):
     return free
 
 
+def process_memory(proc="/proc"):
+    """Bytes of physical memory used by this process. None when unknown."""
+    try:
+        rows = dict(x.split(":", 1) for x in Path(proc, "self/status").read_text().splitlines())
+        return int(rows["VmRSS"].split()[0]) * 1024
+    except (OSError, KeyError, ValueError):
+        return None
+
+
 def gpu_free():
     """Free bytes on the selected device, counting other processes. None without CUDA."""
     import torch
 
     return torch.cuda.mem_get_info()[0] if torch.cuda.is_available() else None
+
+
+def release_gpu():
+    """Return unused GPU memory to other processes."""
+    gc.collect()
+    torch = sys.modules.get("torch")
+    if torch is not None and torch.cuda.is_initialized():
+        # After a GPU error every further call fails too. That must not hide the first error.
+        with suppress(RuntimeError):
+            torch.cuda.empty_cache()
 
 
 def survey(cfg):

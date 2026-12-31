@@ -1,9 +1,11 @@
 """Messages stay useful without repeating paths, transcripts or third-party text."""
 
 import ast
+import errno
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,8 +17,18 @@ from unittest.mock import patch
 import parrotletx as px
 from parrotletx import __main__ as cli
 from parrotletx import resources
-from parrotletx.errors import PACKAGE, REASONS, WindowFailure, explain
+from parrotletx.errors import (
+    PACKAGE,
+    REASONS,
+    ModelFileError,
+    StageError,
+    StageTimeout,
+    WindowFailure,
+    explain,
+    kind_of,
+)
 from parrotletx.models import verify
+from parrotletx.storage import write
 
 SECRET = "patient-name"
 
@@ -63,6 +75,8 @@ class ExplainTests(unittest.TestCase):
             "key",
             "name",
             "stage",
+            # One of the fixed job states.
+            "state",
             "resume",
             "message",
             "process.exitcode",
@@ -78,6 +92,45 @@ class ExplainTests(unittest.TestCase):
                         if isinstance(part, ast.FormattedValue):
                             found.add(ast.unparse(part.value))
         self.assertEqual(found - reviewed, set())
+
+
+class KindTests(unittest.TestCase):
+    def test_kinds_for_programs(self):
+        named = type("AcceleratorError", (RuntimeError,), {})
+        memory = type("OutOfMemoryError", (RuntimeError,), {})
+        for exc, expected in (
+            (memory("CUDA out of memory"), "out_of_memory"),
+            (MemoryError(), "out_of_memory"),
+            (named("CUDA error: illegal memory access"), "gpu_error"),
+            (RuntimeError("CUDA error: device-side assert triggered"), "gpu_error"),
+            (RuntimeError("cuDNN error: CUDNN_STATUS_NOT_INITIALIZED"), "gpu_error"),
+            # The driver reports missing memory in this form before PyTorch can allocate.
+            (named("CUDA error: out of memory"), "out_of_memory"),
+            (RuntimeError("CUDA error: out of memory"), "out_of_memory"),
+            (OSError(errno.ENOSPC, "x"), "disk_full"),
+            (OSError(errno.EIO, "x"), "internal"),
+            (WindowFailure({"c002": "token_limit"}), "no_text"),
+            (ModelFileError("x"), "model_files"),
+            (subprocess.CalledProcessError(1, "ffmpeg"), "invalid_input"),
+            (ImportError(), "configuration"),
+            (StageError("x", stage="asr", kind="timeout"), "timeout"),
+            # A wrong setting or a bug is never taken for a memory problem.
+            (ValueError("batch_size"), "internal"),
+            (KeyError("memory"), "internal"),
+        ):
+            with self.subTest(exc=repr(exc)):
+                self.assertEqual(kind_of(exc), expected)
+        self.assertTrue(
+            issubclass(StageTimeout, TimeoutError) and issubclass(ModelFileError, ValueError)
+        )
+        for exc, hint in (
+            (named(f"CUDA error: out of memory {SECRET}"), "GPU memory exhausted"),
+            (RuntimeError(f"CUDA error: {SECRET}"), "The GPU reported an error"),
+            (OSError(errno.ENOSPC, SECRET), "The disk is full"),
+        ):
+            with self.subTest(hint):
+                self.assertIn(hint, explain(exc))
+                self.assertNotIn(SECRET, explain(exc))
 
 
 class CommandTests(unittest.TestCase):
@@ -143,6 +196,36 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((code, json.loads(text)["complete"]), (0, False))
         report = json.loads(self.call("inspect", self.audio, partial)[1])
         self.assertEqual(report["failed_intervals"], 1)
+
+    def test_queue_commands(self):
+        queue = self.root / "queue"
+        code, text, _ = self.call("submit", self.audio, "--queue", queue, "--languages", "hi", "en")
+        (key,) = json.loads(text)["submitted"]
+        self.assertEqual(code, 0)
+        code, _, error = self.call(
+            "submit", self.audio, "--queue", queue, "--languages", "hi", "en"
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("already in the queue with state queued", error)
+        text = self.call("jobs", "--queue", queue)[1]
+        self.assertIn("worker: not running\n", text)
+        write(queue / "worker.json", {"state": "stopped", "message": "The reason"})
+        self.assertIn("worker: not running. The reason\n", self.call("jobs", "--queue", queue)[1])
+        self.assertRegex(text, rf"queued +- +-  hi en +{key}\n")
+        listed = json.loads(self.call("jobs", "--queue", queue, "--json")[1])
+        self.assertEqual((listed["jobs"][0]["id"], listed["worker"]["state"]), (key, "not running"))
+        self.assertEqual(
+            json.loads(self.call("cancel", key, "--queue", queue)[1])["state"], "cancelled"
+        )
+        self.assertEqual(self.call("cancel", key, "--queue", queue)[0], 1)
+        with patch.object(cli, "serve", return_value={"failed": 1, "incomplete": 1}) as serve:
+            arguments = ("worker", "--queue", queue, "--runs", self.root / "runs", "--drain")
+            self.assertEqual(self.call(*arguments)[0], 1)
+            serve.return_value = {"incomplete": 1, "review_required": 2}
+            self.assertEqual(self.call(*arguments)[0], cli.INCOMPLETE)
+            serve.return_value = {"review_required": 2}
+            self.assertEqual(self.call(*arguments)[0], 0)
+            self.assertTrue(serve.call_args.kwargs["drain"])
 
     def test_doctor_reports_each_problem(self):
         gib = resources.GIB

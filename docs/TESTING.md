@@ -47,6 +47,8 @@ wait
 
 `tests/fixtures/release-0.3.0` was written by the released 0.3.0 code from one second of synthetic audio. Keep it unchanged to prove that older artifacts still load.
 
+`examples/stability.py` processes recordings many times with one loaded model. `test_worker_integration.py` runs it with the miniature model. See the [deployment guide](AWS_DEPLOYMENT.md#test-the-stability) for the real one.
+
 Test classes are independent, so the slower ones can run at the same time, for example `python -m unittest test_recovery.PolicyTests` from `tests/`. The deployment tests need `flock` and are skipped on macOS.
 
 ## Language, timing and speaker tests
@@ -58,6 +60,8 @@ Test classes are independent, so the slower ones can run at the same time, for e
 | `tests/test_speakers.py` | The separate library. A stand-in package proves that only the speaker worker imports it, that its version invalidates the stage, and that a missing library stops the run before any stage |
 | `tests/test_quiet_speech.py` | A voice far below the main one, short replies in long silence, edges, sounds without words, flags, restart and replay |
 | `tests/test_replay.py` | A replay reports its own findings, keeps those about the text and keeps remarks by people |
+| `tests/test_jobs.py` | Job states, duplicates, simultaneous submissions, recovery, cancellation and privacy of the queue |
+| `tests/test_service.py` | The worker in real processes that crash, hang, run out of memory, lose the GPU, meet a full disk, are stopped or are killed. Also the verdict of the stability tool |
 | `tests/test_conversation.py` | Lines for reading, short replies, ties, long silences, missing intervals and verification of the exported file |
 
 These tests use synthetic input. They show that the rules hold, not that times or speakers are correct on real speech. See the [validation record](VALIDATION.md) for the runs on public recordings.

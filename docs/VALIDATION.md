@@ -1,5 +1,52 @@
 # Validation record
 
+## 0.4.2 · 31 December 2026
+
+A worker keeps the recognizer loaded and processes a queue. Per-test results are in the [test evidence](evidence/0.4.2-tests.txt).
+
+| Environment (macOS arm64, CPU) | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Python 3.11.18, source, model and speaker libraries | 204 | 0 | 0 |
+| Python 3.10.22, source, model libraries | 203 | 0 | 1 |
+| Python 3.11.18, installed wheel, model and speaker libraries | 204 | 0 | 0 |
+| Python 3.11.18, installed wheel, required dependencies only | 179 | 0 | 25 |
+
+The skipped tests need PyTorch, Transformers, SciPy or the speaker library. Python 3.12 was not run again for this release. 60 single changes that each disable one safeguard were applied in a temporary copy, and every one failed at least one test.
+
+### T4 trial before the change
+
+The 0.4.1 image ran four recordings one after the other, with the recognizer kept in GPU memory. This was a measurement script, not the worker.
+
+| | Normal run of 0.4.1 | Recognizer kept loaded |
+|---|---:|---:|
+| Hindi-English clip | 114 s | 52 s, second time 44 s |
+| English call | 130 s | 66 s |
+| Kannada read speech | 177 s | 65 s |
+| Loading the recognizer | in every run | once, 49 s |
+
+Text, word times and speakers were identical in all four. The normal run of the Kannada clip was slow because it was the first after a start of the instance.
+
+| GPU memory | GiB |
+|---|---:|
+| Free before loading | 14.5 |
+| Free with the recognizer loaded, before and after every recording | 3.8 |
+| Largest use by word timing | 1.9 |
+| Largest use by the speaker model | 0.4 |
+| Free after closing | 14.4 |
+
+### Local checks of the worker
+
+- **Same results.** The built-in recognizer with a miniature model processed four jobs, made of two recordings and different languages. Text, windows, review flags and provenance were equal to those of normal runs. These jobs had no word timing and no speakers. The T4 trial had both.
+- **Many recordings.** 300 jobs with the miniature model used one loaded model and gave exactly one result for each of three recordings. The memory of the engine went from 281 to 276 MB. A run of 50 jobs was stable too.
+- **Failures.** Real processes were killed, stopped, blocked and cancelled in the middle of a recording. Finished windows were kept, no job was lost and no private audio stayed behind. Missing memory, a lost GPU and a full disk were simulated.
+- **Simultaneous use.** Six processes submitted the same recording at once, and one was accepted. Eight threads took 31 jobs, each exactly once.
+
+### Limits of this evidence
+
+- The worker and the run of 50 recordings have not run on the T4.
+- The recordings of the T4 trial are at most three minutes long. The memory for a long visit is not measured.
+- The miniature model shows that memory does not grow with the number of jobs. It says nothing about the amount on the T4.
+
 ## 0.4.1 · 31 December 2026
 
 Four changes after the T4 run of 0.4.0 and an independent review. Per-test results are in the [test evidence](evidence/0.4.1-tests.txt).

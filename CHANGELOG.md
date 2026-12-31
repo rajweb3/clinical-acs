@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.2 · 31 December 2026
+
+The recognizer stays loaded between recordings. All commands, Python calls and files of 0.4.1 work as before. Models, BF16, batch size one and offline inference are unchanged.
+
+### Added
+
+- **Worker and queue.** `parrotletx worker` loads the recognizer once and processes the recordings that `parrotletx submit` adds. `jobs` lists them and `cancel` stops one. In Python, use `JobQueue` and `serve`. One recording is processed at a time, and each has its own private directory.
+- **Languages for each recording.** `submit --languages` and `transcribe(languages=...)`. With the script lock they decide which letters the text can use. Nothing carries over to the next recording.
+- **No duplicates.** The same recording with the same languages is accepted once, also under another file name. `--again` asks for a separate run. A failed, incomplete or cancelled job can be submitted again and keeps its finished windows.
+- **Recovery.** After a crash, a hang or a GPU error, a new process continues the job. The worker gives a job up after two attempts. It stops when nothing works any more or the disk is almost full, and `jobs` shows the reason.
+- **Kinds of errors.** Missing memory, GPU errors, a full disk, damaged models, wrong configuration, bad recordings, missing text, timeouts and crashes are told apart.
+- **Measurements for each job.** Waiting time, loading time, the time of every stage, and free GPU and host memory before, during and after the job.
+- `run_pipeline` accepts the loaded model as `recognizer`, and a `progress_callback`.
+- `examples/stability.py` runs many recordings through one worker. It checks equal results, failures and memory.
+- `deploy/ec2.sh` has the actions `worker`, `submit`, `jobs`, `cancel`, `stop` and `stability`.
+
+### Changed
+
+- A failed stage raises `StageError` with `stage` and `kind`. It is still a `RuntimeError`, and a timeout is still a `TimeoutError`. A problem with a model file raises `ModelFileError`, which is still a `ValueError`.
+- A full disk and a GPU error have their own messages, also without a worker.
+
+### Tests
+
+- 39 new tests, 204 in total. They pass on Python 3.10 and 3.11 and against the installed wheel. 60 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
+- In a T4 trial before this release, four recordings gave identical sessions with the recognizer kept loaded. Each took 44 to 66 seconds instead of 114 to 177.
+- **Not tested:** the worker itself on the T4, and 50 recordings in a row on the T4.
+
+### Compatibility
+
+- New fields and arguments are additive. Sessions and finished runs from earlier releases still load, verify and replay.
+- Resuming an older run directory recomputes its stages, because the package version is part of every cache key.
+
 ## 0.4.1 · 31 December 2026
 
 Fixes from the first T4 run of 0.4.0 and an independent review. `configs/t4.yaml` still keeps the behavior of 0.3.1. Models, BF16, batch size one and offline inference are unchanged.

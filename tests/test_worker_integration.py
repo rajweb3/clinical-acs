@@ -185,6 +185,76 @@ class BuiltInRecognizerTests(WorkerCase):
         self.assertEqual(texts[0], texts[1])
         self.assertEqual(texts[0], texts[2])
 
+    def test_queue_worker_gives_the_same_sessions(self):
+        self.sound("b.wav", 40)
+        profile = self.settings("queue.yaml", script_lock="true")
+        queue, runs = self.root / "queue", self.root / "queue-runs"
+        wanted = [("a.wav", "hi en"), ("b.wav", "en"), ("a.wav", "en"), ("a.wav", "hi en")]
+        keys = []
+        for name, languages in wanted:
+            arguments = ("submit", self.root / name, "--queue", queue)
+            extra = ("--again", "--languages", *languages.split())
+            done = subprocess.run(
+                [sys.executable, "-m", "parrotletx", *map(str, (*arguments, *extra))],
+                capture_output=True,
+                text=True,
+                env=self.environment(),
+            )
+            keys += json.loads(done.stdout)["submitted"]
+        self.assertEqual(self.cli("submit", *arguments[1:], "--languages", "hi", "en")[0], 1)
+        options = ("--config", profile, "--asr-dir", self.model, "--queue", queue, "--runs", runs)
+        code, error = self.cli("worker", *options, "--drain")
+        self.assertEqual(code, 0, error)
+        same = ("chunks", "words", "transcript", "review_flags", "speech_regions", "summary")
+        for number, ((name, languages), key) in enumerate(zip(wanted, keys)):
+            with self.subTest(name=name, languages=languages, number=number):
+                arguments = self.arguments(name, f"alone{number}", profile)
+                code, error = self.cli(*arguments, "--languages", *languages.split())
+                self.assertEqual(code, 0, error)
+                alone, queued = (
+                    load(self.root / folder / "session.json")
+                    for folder in (f"alone{number}", f"queue-runs/{key}")
+                )
+                self.assertEqual([alone[k] for k in same], [queued[k] for k in same])
+                self.assertEqual(alone["provenance"], queued["provenance"])
+                self.assertEqual(self.cli("check-run", runs / key)[0], 0)
+                self.assertNoPrivateAudio(f"queue-runs/{key}")
+
+    def test_stability_example(self):
+        self.sound("c.wav", 35)
+        profile = self.settings("stability.yaml", script_lock="true")
+        script = Path(__file__).resolve().parents[1] / "examples/stability.py"
+
+        def run(name, reference):
+            options = ("--jobs", 6, "--config", profile, "--asr-dir", self.model)
+            folders = ("--queue", self.root / f"{name}-q", "--runs", self.root / name)
+            recordings = [f"{self.root}/c.wav=hi,en", f"{self.root}/a.wav=en"]
+            return subprocess.run(
+                [sys.executable, str(script), *recordings, *map(str, (*options, *folders))]
+                + ["--reference", str(reference)],
+                capture_output=True,
+                text=True,
+                env=self.environment(),
+                timeout=120,
+            )
+
+        done = run("steady", self.root / "none-{name}.json")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(done.stdout.rstrip().endswith("STABLE"))
+        report = load(self.root / "steady/report.json")
+        self.assertEqual(
+            (report["states"], len(report["model_load_seconds"])), ({"review_required": 6}, 1)
+        )
+        first = next((self.root / "steady").glob("c-*/session.json"))
+        (self.root / "ref").mkdir()
+        shutil.copy(first, self.root / "ref/c.json")
+        changed = load(first)
+        changed["words"][0]["text"] = "other"
+        (self.root / "ref/a.json").write_text(json.dumps(changed))
+        done = run("changed", self.root / "ref/{name}.json")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("NOT STABLE: a differs from the reference", done.stdout)
+
     def test_corrupted_models_are_rejected(self):
         weights = "decoder/model.safetensors"
         cases = {

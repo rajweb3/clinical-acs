@@ -1,10 +1,10 @@
 # ParrotletX
 
-**Offline speech pipeline for Conversation Harness · 0.4.1 · Release candidate**
+**Offline speech pipeline for Conversation Harness · 0.4.2 · Release candidate**
 
 Turn a consultation recording into a reviewable session. Start from audio or replay saved ASR chunks against the original recording. Text is preserved when word timing or speaker identity cannot be resolved. Every session requires clinician review. Clinical notes and speaker roles are outside this package.
 
-**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.4.1 ran on the target T4 with the clinic profile in Hindi-English, English and Kannada. A recording from a clinic room and a real Kannada conversation are still missing. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
+**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.4.1 ran on the target T4 with the clinic profile in Hindi-English, English and Kannada. The worker of 0.4.2 still needs its own T4 run. A recording from a clinic room and a real Kannada conversation are still missing. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
 
 ## Transcribe with one model load
 
@@ -20,7 +20,7 @@ with px.load_model("~/parrotlet/model") as model:
 print(result["status"], len(result["segments"]))
 ```
 
-After building the 0.4.1 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
+After building the 0.4.2 image on EC2, `bash deploy/ec2.sh asr sambhu1 sambhu2` exercises the same interface using only the existing ASR weights and WAVs.
 
 The full text is in `result["text"]`. Read [the Python API guide](docs/ASR_API.md) for installation, model IDs, batching, optional language detection and passing a result directly into `run_pipeline`. See [the runnable example](examples/reuse_model.py) for timing two recordings without printing transcripts.
 
@@ -93,6 +93,35 @@ The profile turns on four options. Each also works alone.
 
 Keep `en` in the list for Hindi and Kannada, because medicine names are usually written in English. The lock knows only these three languages. For a Marathi or Telugu recording, leave it off.
 
+### Process recordings one after another
+
+Checking and loading the recognizer takes about 50 seconds on the T4. A worker does this once and then waits for recordings. Every recording can have its own languages.
+
+```bash
+parrotletx worker --queue ~/queue --runs ~/runs --config configs/clinic.yaml --asr-dir ~/parrotlet/model
+```
+
+Add recordings from another terminal, at any time.
+
+```bash
+parrotletx submit visit1.wav --queue ~/queue --languages hi en
+parrotletx jobs --queue ~/queue
+parrotletx cancel visit1-1a2b3c4d5e6f7a8b --queue ~/queue
+```
+
+The result of a job is in `~/runs/<job>`, with the same files as a normal run.
+
+| State | Meaning |
+|---|---|
+| `queued` | Waiting |
+| `processing` | The worker is busy with it |
+| `review_required` | Finished |
+| `incomplete` | Finished, but some speech has no text |
+| `failed` | Stopped by an error, which `jobs` shows |
+| `cancelled` | Cancelled by the operator |
+
+The same recording with the same languages is accepted once, also under another file name. Use `--again` for a separate run. A failed, incomplete or cancelled recording can be submitted again and keeps its finished windows. A job ID contains the file name, so keep patient names out of file names. On EC2 use the [helper](docs/AWS_DEPLOYMENT.md#6-keep-the-model-loaded).
+
 ### Full pipeline in Python
 
 ```python
@@ -139,7 +168,7 @@ The reasons are `empty_transcript`, `token_limit` and `non_finite_scores`. A run
 | 2 | Invalid arguments |
 | 3 | Finished, but some speech has no text |
 
-`parrotletx run`, the EC2 helper and `examples/reuse_model.py` use the same values.
+`parrotletx run`, `parrotletx worker --drain`, the EC2 helper and `examples/reuse_model.py` use the same values.
 
 Use one private directory per recording and experiment. Concurrent writes to the same directory are rejected. A failed job can be retried with `--resume`. A cached stage is excluded from fresh speed claims. Never publish a run directory.
 

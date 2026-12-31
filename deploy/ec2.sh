@@ -2,13 +2,15 @@
 # Invoke from the repository root. No instance or existing service is changed.
 set -euo pipefail
 umask 077
-image=${PX_IMAGE:-parrotletx:0.4.1}
+image=${PX_IMAGE:-parrotletx:0.4.2}
 data=${PX_DATA:-"$HOME/parrotlet"}
 models=${PX_MODELS:-"$HOME/parrotletx-models"}
 results=${PX_RUNS:-"$HOME/parrotletx-runs"}
 config=${PX_CONFIG:-}
 memory=${PX_MEMORY:-13g}
 languages=${PX_LANGUAGES:-}
+queue=${PX_QUEUE:-"$HOME/parrotletx-queue"}
+worker=parrotletx-worker
 action=${1:-help}
 private_user="$(id -u):$(id -g)"
 case "$action" in
@@ -33,7 +35,9 @@ case "$action" in
     exit 0
     ;;
   asr|replay|full|verify|doctor|control|batch) ;;
+  worker|submit|jobs|cancel|stop|stability) ;;
   *) echo 'Usage: deploy/ec2.sh preflight | build | fetch hi en pyannote nemotron | doctor | verify | asr | replay | full | control | batch'
+     echo '       deploy/ec2.sh worker | submit NAME... | jobs | cancel JOB | stop | stability NAME=LANGUAGES...'
      exit 2 ;;
 esac
 [[ "$memory" =~ ^[1-9][0-9]*[mg]$ ]] || { echo 'PX_MEMORY must look like 13g or 13000m' >&2; exit 2; }
@@ -48,6 +52,41 @@ if [[ -n "$languages" ]]; then
   read -r -a spoken <<< "$languages"
   spoken=(--languages "${spoken[@]}")
 fi
+
+# These work next to a running worker. They need no GPU and no model.
+light=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges
+       --user "$private_user" --mount "type=bind,src=$queue,dst=/queue")
+case "$action" in
+  submit)
+    shift
+    (( $# )) || { echo 'Name at least one recording' >&2; exit 2; }
+    mkdir -p -m 0700 "$queue"
+    files=()
+    for name in "$@"; do
+      [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo 'Invalid recording name' >&2; exit 2; }
+      [[ -r "$data/$name.wav" ]] || { echo 'Input WAV missing' >&2; exit 1; }
+      files+=("/audio/$name.wav")
+    done
+    again=()
+    if [[ ${PX_AGAIN:-0} == 1 ]]; then again=(--again); fi
+    docker run "${light[@]}" --mount "type=bind,src=$data,dst=/audio,readonly" "$image" \
+      submit "${files[@]}" --queue /queue ${again[@]+"${again[@]}"} ${spoken[@]+"${spoken[@]}"}
+    exit 0
+    ;;
+  jobs|cancel)
+    shift
+    [[ -d "$queue" ]] || { echo 'There is no queue yet' >&2; exit 1; }
+    docker run "${light[@]}" "$image" "$action" "$@" --queue /queue
+    exit 0
+    ;;
+  stop)
+    # The running job returns to the queue and keeps its finished windows.
+    docker stop -t 60 "$worker" > /dev/null
+    docker rm "$worker" > /dev/null
+    echo 'The worker is stopped'
+    exit 0
+    ;;
+esac
 
 # Two independent checks on the host. Both report before anything starts. Nothing is stopped.
 require_capacity() {
@@ -86,12 +125,19 @@ if [[ -n "$config" ]]; then
   common+=(--mount "type=bind,src=$config,dst=/config.yaml,readonly")
   profile=/config.yaml
 fi
+if [[ -z "$config" && ( "$action" == worker || "$action" == stability ) ]]; then
+  profile=/app/configs/clinic.yaml
+fi
 if [[ "$action" == doctor ]];then
   docker run "${common[@]}" "$image" doctor --config "$profile"
   exit 0
 fi
+if [[ "$action" == worker &&
+      "$(docker container inspect -f '{{.State.Running}}' "$worker" 2> /dev/null)" == true ]]; then
+  echo 'The worker is already running' >&2; exit 1
+fi
 case "$action" in
-  asr|full|control|batch)
+  asr|full|control|batch|worker|stability)
     require_capacity "${PX_MIN_GPU_MIB:-12288}" "${PX_MIN_RAM_MIB:-10240}" || exit 1 ;;
   replay) require_capacity 0 0 || exit 1 ;;
 esac
@@ -135,6 +181,46 @@ fi
 tag=${PX_TAG:-$(date -u +%Y%m%dT%H%M%SZ)}
 [[ "$tag" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
 shift
+service=(--mount "type=bind,src=$data,dst=/audio,readonly"
+         --mount "type=bind,src=$results,dst=/runs")
+if [[ "$action" == worker ]]; then
+  mkdir -p -m 0700 "$queue"
+  if docker container inspect "$worker" > /dev/null 2>&1; then docker rm "$worker" > /dev/null; fi
+  rm -f -- "$queue/worker.json"
+  # The first option removes a finished container. A worker keeps its log until it is stopped.
+  docker run -d --name "$worker" "${common[@]:1}" "${service[@]}" \
+    --mount "type=bind,src=$queue,dst=/queue" "$image" \
+    worker --queue /queue --runs /runs "${opts[@]}" > /dev/null
+  echo 'Loading the model...'
+  for (( second = 0; second < ${PX_READY_SECONDS:-600}; second++ )); do
+    if grep -q '"state": "ready"' "$queue/worker.json" 2> /dev/null; then
+      echo "The worker is ready after $second seconds"; exit 0
+    fi
+    if [[ "$(docker container inspect -f '{{.State.Running}}' "$worker" 2> /dev/null)" != true ]]; then
+      docker logs --tail 5 "$worker" >&2; echo 'The worker did not start' >&2; exit 1
+    fi
+    sleep 1
+  done
+  echo 'The worker is still loading. Check it with: deploy/ec2.sh jobs' >&2
+  exit 1
+fi
+if [[ "$action" == stability ]]; then
+  (( $# )) || { echo 'Name recordings as NAME=LANGUAGES, for example visit1=hi,en' >&2; exit 2; }
+  recordings=()
+  for item in "$@"; do
+    [[ "$item" =~ ^([a-zA-Z0-9_-]+)=((en|hi|kn)(,(en|hi|kn))*)$ ]] || {
+      echo 'Name recordings as NAME=LANGUAGES, for example visit1=hi,en' >&2; exit 2; }
+    [[ -r "$data/${BASH_REMATCH[1]}.wav" ]] || { echo 'Input WAV missing' >&2; exit 1; }
+    recordings+=("/audio/${BASH_REMATCH[1]}.wav=${BASH_REMATCH[2]}")
+  done
+  mkdir -m 0700 "$results/stability-$tag" "$results/stability-$tag-queue"
+  code=0
+  docker run "${common[@]}" "${service[@]}" --entrypoint python "$image" \
+    /app/examples/stability.py "${recordings[@]}" --jobs "${PX_JOBS:-50}" \
+    --queue "/runs/stability-$tag-queue" --runs "/runs/stability-$tag" --config "$profile" \
+    --models /models --asr-dir /asr --reference "/runs/${PX_REFERENCE:-v041-full}-{name}/session.json" || code=$?
+  exit "$code"
+fi
 if (( $# == 0 ));then set -- sambhu1 sambhu2;fi
 finished=0
 for name in "$@"; do

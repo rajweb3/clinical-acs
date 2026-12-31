@@ -15,7 +15,7 @@ RUN python -m pip install --only-binary=:all: --no-deps --target /opt/speaker -r
 COPY pyproject.toml LICENSE-BSD-2-Clause.txt NOTICE.txt ./
 COPY src ./src
 COPY configs ./configs
-COPY examples/reuse_model.py ./examples/reuse_model.py
+COPY examples/reuse_model.py examples/stability.py ./examples/
 RUN python -m pip install --no-deps . && python -m pip check \
     && python -c "from pyannote.audio import Pipeline; from transformers import Wav2Vec2ForCTC, WhisperFeatureExtractor; from silero_vad import load_silero_vad; load_silero_vad()" \
     && PYTHONPATH=/opt/speaker python -c "from transformers import AutoProcessor, Nemotron3DiarizationForAudioFrameClassification"

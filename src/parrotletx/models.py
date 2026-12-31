@@ -7,6 +7,8 @@ import shutil
 from importlib.resources import files
 from pathlib import Path
 
+from .errors import ModelFileError
+
 LOCK = json.loads(files("parrotletx").joinpath("models.lock.json").read_text(encoding="utf-8"))
 
 
@@ -38,13 +40,21 @@ def required(cfg):
     return keys + [cfg.diarization] * (cfg.diarization in LOCK)
 
 
-def verify(cfg, key):
+def present(cfg, key):
+    """Check names and sizes only, which takes no time. Stages verify the content before use."""
     folder = location(cfg, key)
+    for name, entry in LOCK[key]["files"].items():
+        path = folder / name
+        if not path.is_file() or path.stat().st_size != entry["size"]:
+            raise ModelFileError(f"Missing or wrong-sized model asset {key}/{name}")
+    return folder
+
+
+def verify(cfg, key):
+    folder = present(cfg, key)
     spec = LOCK[key]
     for name, entry in spec["files"].items():
         path = folder / name
-        if not path.is_file() or path.stat().st_size != entry["size"]:
-            raise ValueError(f"Missing or wrong-sized model asset {key}/{name}")
         if "sha256" in entry:
             digest = hashlib.sha256()
             expected = entry["sha256"]
@@ -55,7 +65,7 @@ def verify(cfg, key):
             for buf in iter(lambda: stream.read(4 * 1024 * 1024), b""):
                 digest.update(buf)
         if digest.hexdigest() != expected:
-            raise ValueError(f"Model integrity check failed for {key}/{name}")
+            raise ModelFileError(f"Model integrity check failed for {key}/{name}")
     # Do not allow an unpinned alternative weight to override the verified one.
     for f in folder.rglob("*"):
         if ".cache" in f.relative_to(folder).parts or not f.is_file():
@@ -64,7 +74,7 @@ def verify(cfg, key):
             f.suffix in {".bin", ".safetensors", ".json", ".yaml", ".pt", ".ckpt", ".jinja", ".txt"}
             and f.relative_to(folder).as_posix() not in spec["files"]
         ):
-            raise ValueError(f"Unexpected inference file in model directory for {key}")
+            raise ModelFileError(f"Unexpected inference file in model directory for {key}")
     return folder
 
 

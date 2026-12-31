@@ -6,7 +6,9 @@ from .attribution import assign_word_speakers
 from .audio import load_audio
 from .config import Settings
 from .diarization import NemotronDiarizer, PyannoteDiarizer
+from .jobs import JobQueue
 from .pipeline import run_pipeline
+from .service import serve
 from .storage import read_verified_run
 from .transcribe import align, group_turns, load_chunks, transcribe
 from .vads import SileroVAD, merge_chunks
@@ -33,5 +35,7 @@ __all__ = [
     "merge_chunks",
     "Settings",
     "run_pipeline",
+    "JobQueue",
+    "serve",
     "read_verified_run",
 ]

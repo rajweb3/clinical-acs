@@ -1,6 +1,6 @@
 # ParrotletX | Speech pipeline for Conversation Harness
 
-**Architecture v0.8 • 31 December 2026 • Implementation 0.4.1**
+**Architecture v0.9 • 31 December 2026 • Implementation 0.4.2**
 
 The output is a transcript that a reviewer can play back by speaker turn and, where the audio supports it, by word. Parrotlet supplies the text. Separate components locate the words in the recording and estimate who spoke them. A speaker label identifies a voice within one recording. Doctor and patient roles stay unknown until separately verified.
 
@@ -53,6 +53,7 @@ The Python package lives in `src/parrotletx/`. The command line calls the same r
 | `asr/scripts.py` | Letters that each language may use and the decoder filter that enforces them | Add a language with its Unicode ranges |
 | `alignment/router.py`, `alignment/multilingual.py` | Choose a primary vocabulary and retry eligible gaps within validated boundaries | Add a compatible mixed-script provider |
 | `pipeline.py`, `workers.py`, `storage.py` | Stage isolation, private files, keyed checkpoints, per-run lock and measured retries | Extend the stage graph with independent outputs |
+| `jobs.py`, `service.py` | Private queue on disk, and the worker that keeps the recognizer loaded | Add another way to submit jobs, such as a web service, on top of the queue |
 | `errors.py`, `resources.py`, `provenance.py` | Safe messages and failure reasons, independent memory and GPU checks, and the origin of the transcript | Add a reason code, a capacity check or a source format |
 | `providers.py`, `models.py`, `config.py` | Configuration checks, approved factories, revision and file verification | Register versioned local providers |
 | `session.py`, `evaluation.py` | Versioned session export, readable conversation, reference scoring and paired comparison | Add evaluation slices or downstream exporters |
@@ -264,6 +265,51 @@ Use zero-based, end-exclusive Unicode code point offsets within the original chu
 | BF16 decoder produced text, FP16 failed | Keep the observed working decoder as the control. Log processing time, load time and total wall time separately. |
 
 Use separate environments for conflicting package versions, with shared data only through the stage contracts. The Nemotron speaker worker is the first case. Its library directory is added to the import path inside that worker only. Provision an independent cache and pin model revisions. For Community-1, accept the model's access conditions and use a scoped read token during provisioning. Verify each provider and its weights against intended use. Review remote model code before execution. Run inference locally with networking disabled once dependencies are available. Keep audio and transcripts out of operational logs.
+
+### Worker and queue
+
+`parrotletx worker` keeps the recognizer in GPU memory between recordings. Word times and speakers still run in processes of their own, one after the other. On the T4 they fit next to the recognizer.
+
+```mermaid
+flowchart LR
+    S["submit"] --> Q["Queue directory"]
+    Q --> E["Engine: speech detection and recognizer"]
+    E --> A["Word times, own process"]
+    A --> D["Speakers, own process"]
+    D --> R["Run directory of the job"]
+    V["Supervisor"] -->|starts, watches, replaces| E
+```
+
+**One pipeline.** The engine calls `run_pipeline` with the loaded model. Stage files, cache keys, window checkpoints and the session are the same as in a normal run. A job can even be continued by `parrotletx run --resume`.
+
+**The queue is a directory.** A job is one file, and its folder is its state. A rename changes the state and either happens or does not. Submissions take a short lock, so that two simultaneous ones cannot both pass the duplicate check. Only one worker can own a queue.
+
+**Nothing carries over.** Every job has its own run directory. The allowed letters are set again for every recording. Before word timing starts, the engine returns its unused GPU memory.
+
+**The supervisor never touches the GPU.** It starts the engine, watches it and settles the jobs of an engine that is gone.
+
+| Kind of error | Examples | What happens |
+|---|---|---|
+| `invalid_input` | Damaged, missing or changed recording | The job fails. The next one starts |
+| `no_text` | Empty text or token limit under `strict` | The job fails. The next one starts |
+| `model_files` | A timing model is missing or damaged | The job fails before recognition if the file is missing |
+| `configuration` | A library is missing | The job fails |
+| `out_of_memory`, `gpu_error` | CUDA errors | New engine, second attempt with the saved windows |
+| `disk_full` | No space left while a result is written | New engine, second attempt if there is space again |
+| `crashed`, `timeout` | Killed process, no progress for longer than `worker_timeout` | New engine, second attempt with the saved windows |
+| `internal` | Anything unknown | The job fails and gets a new engine after it |
+
+A job that fails twice in this way is given up. The supervisor stops in three cases, and the waiting jobs stay in the queue. `parrotletx jobs` then shows the reason.
+
+- Four engines in a row ended without a finished job. A broken GPU must not use up the queue.
+- The model cannot be loaded at the first start.
+- Less than 1 GiB of disk space is free. The engine looks before every job.
+
+An orderly stop returns the running job to its place, and the attempt does not count. If the supervisor is killed, the engine ends by itself. The next worker continues the job. A request to cancel a running job takes effect at the next window or stage. It also holds if the job crashes or the worker stops first.
+
+**Measurements.** Every job records the waiting time in the queue, the loading time of the model if the job had to wait for it, the time of every stage, GPU and host memory before and after, and the lowest free memory during the job. That last value includes the processes for word times and speakers.
+
+There is no web service, no automatic unloading and no parallel use of the GPU in this version.
 
 ## 8. Evaluation plan
 

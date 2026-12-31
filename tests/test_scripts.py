@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 
 import parrotletx as px
+from parrotletx.asr.api import ASRPipeline
 from parrotletx.asr.native import NativeASR
 from parrotletx.asr.scripts import ScriptLock, blocked_tokens
 from parrotletx.batching import transcribe_windows
@@ -121,6 +122,24 @@ class LockTests(unittest.TestCase):
         decoder.scores = steps
         return asr, decoder
 
+    def test_letters_can_change_between_recordings(self):
+        clips = {"c001": np.ones(9), "c002": np.ones(9)}
+        asr, _ = self.recognizer(script_lock=True, languages=("en",))
+        english = asr.blocked
+        self.assertEqual(asr.transcribe_batch(clips)["c001"], "▁hello")
+        self.assertEqual(asr.limited, {"c001"})
+        asr.restrict(None)
+        self.assertEqual((asr.blocked, asr.limited), (None, frozenset()))
+        self.assertEqual(asr.transcribe_batch(clips)["c001"], "ക")
+        asr.restrict(["kn", "en"])
+        self.assertNotEqual(asr.blocked, english)
+        first = asr.blocked
+        # The vocabulary is searched once per set of languages, in any order.
+        asr.restrict(["en", "kn"])
+        self.assertIs(asr.blocked, first)
+        asr.restrict(("en",))
+        self.assertIs(asr.blocked, english)
+
     def test_recognizer_reports_limited_windows(self):
         import torch
 
@@ -186,6 +205,91 @@ class LockTests(unittest.TestCase):
                     self.assertEqual(ids, free)
                 changed += limited
         self.assertTrue(0 < changed)
+
+
+class PerRecordingTests(unittest.TestCase):
+    """One loaded model, another language for every recording."""
+
+    class Speech:
+        def detect(self, audio):
+            return [Span(0, RATE)]
+
+    class Letters:
+        max_batch_size = 1
+        allowed = "never set"
+
+        def restrict(self, languages):
+            self.allowed = languages
+
+        def transcribe_batch(self, clips):
+            return {k: str(self.allowed) for k in clips}
+
+    def model(self, **settings):
+        cfg = px.Settings(device="cpu", languages=("hi", "en"), **settings)
+        return ASRPipeline(cfg, self.Letters(), self.Speech(), None)
+
+    def test_languages_apply_to_one_call(self):
+        audio = np.ones(RATE, "float32")
+        with self.model(script_lock=True) as model:
+            results = [
+                model.transcribe(audio),
+                model.transcribe(audio, languages=["kn", "en"]),
+                model.transcribe(audio, languages=("en",)),
+                model.transcribe(audio),
+            ]
+            self.assertEqual(model.settings.languages, ("hi", "en"))
+            for bad in (["xx"], [], ["en", "en"], "en"):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    model.transcribe(audio, languages=bad)
+        expected = [("hi", "en"), ("kn", "en"), ("en",), ("hi", "en")]
+        self.assertEqual([r["text"] for r in results], [str(x) for x in expected])
+        self.assertEqual(
+            [r["provenance"]["script_lock"] for r in results], [list(x) for x in expected]
+        )
+        # Without the lock no letters are blocked, whatever the languages are.
+        with self.model() as model:
+            self.assertEqual(model.transcribe(audio, languages=["en"])["text"], "None")
+
+    def test_a_recognizer_without_the_lock_is_not_used_silently(self):
+        class Plain(self.Letters):
+            restrict = property()
+
+            def transcribe_batch(self, clips):
+                return dict.fromkeys(clips, "text")
+
+        audio = np.ones(RATE, "float32")
+        for lock in (False, True):
+            cfg = px.Settings(device="cpu", script_lock=lock)
+            with ASRPipeline(cfg, Plain(), self.Speech(), None) as model:
+                if not lock:
+                    self.assertEqual(model.transcribe(audio)["text"], "text")
+                    continue
+                with self.assertRaisesRegex(ValueError, "no script lock"):
+                    model.transcribe(audio)
+
+    def test_a_run_borrows_the_model(self):
+        with self.model(script_lock=True) as model:
+            cfg = replace(model.settings, languages=("en",))
+            with model.lend(cfg) as loaded:
+                self.assertEqual(loaded["parrotlet"].allowed, ("en",))
+                self.assertEqual(set(loaded), {"silero", "parrotlet"})
+                with self.assertRaisesRegex(RuntimeError, "busy"):
+                    model.transcribe(np.ones(RATE, "float32"))
+            for changes in (
+                dict(precision="float32"),
+                dict(max_tokens=9),
+                dict(vad="energy"),
+                dict(models="/elsewhere"),
+            ):
+                with self.subTest(changes=changes):
+                    with self.assertRaisesRegex(ValueError, "other settings"):
+                        with model.lend(replace(model.settings, **changes)):
+                            pass
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            with model.lend(model.settings):
+                pass
+        with self.assertRaisesRegex(ValueError, "replay"):
+            px.run_pipeline("a.wav", "out", chunks_path="c.json", recognizer=model)
 
 
 class Limited:

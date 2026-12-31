@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import threading
+import traceback
 from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter
@@ -14,10 +15,10 @@ import numpy as np
 
 from .alignment.multilingual import align_multilingual
 from .batching import transcribe_windows
-from .errors import explain, in_package
+from .errors import StageError, StageTimeout, explain, in_package, kind_of
 from .models import location, offline, verify
 from .providers import DEFAULTS
-from .resources import require
+from .resources import release_gpu, require
 from .schema import Chunk, Span
 from .storage import WindowStore, read, write
 from .transcribe import align
@@ -63,7 +64,7 @@ def _follow_parent(cache):
     threading.Thread(target=watch, daemon=True).start()
 
 
-def _execute(stage, cfg, audio, inputs, registry, checkpoint):
+def _execute(stage, cfg, audio, inputs, registry, checkpoint, loaded=None, progress=None):
     factories = {**DEFAULTS, **registry}
     started = perf_counter()
     stats = {"loads": []}
@@ -77,6 +78,8 @@ def _execute(stage, cfg, audio, inputs, registry, checkpoint):
         stats["gpu"] = torch.cuda.get_device_name()
 
     def load(name, *args):
+        if loaded and name in loaded:
+            return loaded[name]
         gc.collect()
         start = perf_counter()
         provider = factories[name](cfg, *args)
@@ -113,6 +116,7 @@ def _execute(stage, cfg, audio, inputs, registry, checkpoint):
             load(cfg.asr),
             cfg.batch_size,
             retries=retries,
+            progress_callback=progress,
             failures=failures,
             store=store,
             tentative=inputs["tentative"],
@@ -185,16 +189,48 @@ def _child(stage, cfg, cache, inputs, assets, registry, checkpoint):
             metrics["available_before_load"] = available
         write(path / "result.json", {"data": data, "metrics": metrics})
     except Exception as exc:
-        # Third-party exceptions can contain transcripts, tokens or paths. Forward only
-        # messages written by this package.
-        import traceback
+        write(path / "result.json", _described(exc))
 
-        frames = traceback.extract_tb(exc.__traceback__)
-        local = [f"{Path(f.filename).name}:{f.lineno}" for f in frames if in_package(f.filename)]
-        write(
-            path / "result.json",
-            {"error": type(exc).__name__, "location": local[-3:], "message": explain(exc)},
-        )
+
+def _described(exc):
+    """Third-party exceptions can contain transcripts, tokens or paths. Keep only the class name,
+    places in this package and messages written by it.
+    """
+    frames = traceback.extract_tb(exc.__traceback__)
+    local = [f"{Path(f.filename).name}:{f.lineno}" for f in frames if in_package(f.filename)]
+    return dict(
+        error=type(exc).__name__, location=local[-3:], message=explain(exc), kind=kind_of(exc)
+    )
+
+
+def _failure(stage, body):
+    message = body["message"] or "Check models, device and profile"
+    resume = " Any finished windows are saved for --resume" if stage == "asr" else ""
+    raise StageError(
+        f"{stage} failed ({body['error']}, {body['location']}). {message}.{resume}",
+        stage=stage,
+        kind=body["kind"],
+    )
+
+
+def resident(stage, cfg, audio, inputs, loaded, checkpoint, progress):
+    """Run speech detection or recognition here, with providers that stay loaded.
+
+    The data and the metrics have the same form as those of an isolated stage.
+    """
+    started = perf_counter()
+    try:
+        data, metrics = _execute(stage, cfg, audio, inputs, {}, checkpoint, loaded, progress)
+    except Exception as exc:
+        body = _described(exc)
+    else:
+        body = None
+    # The next stages run in processes of their own and need this memory.
+    release_gpu()
+    if body:
+        _failure(stage, body)
+    metrics["wall_seconds"] = round(perf_counter() - started, 4)
+    return data, metrics
 
 
 def isolated(stage, cfg, cache, inputs, assets, registry, checkpoint=None):
@@ -209,14 +245,22 @@ def isolated(stage, cfg, cache, inputs, assets, registry, checkpoint=None):
         process.start()
         process.join(cfg.worker_timeout)
         if process.is_alive():
-            raise TimeoutError(f"{stage} timed out. Raise worker_timeout.{resume}")
+            raise StageTimeout(
+                f"{stage} timed out. Raise worker_timeout.{resume}", stage=stage, kind="timeout"
+            )
         if process.exitcode < 0:
-            raise RuntimeError(
+            raise StageError(
                 f"{stage} worker was killed by signal {-process.exitcode}. "
-                f"Check host memory and the container limit.{resume}"
+                f"Check host memory and the container limit.{resume}",
+                stage=stage,
+                kind="crashed",
             )
         if process.exitcode != 0 or not result.is_file():
-            raise RuntimeError(f"{stage} worker exited with code {process.exitcode}.{resume}")
+            raise StageError(
+                f"{stage} worker exited with code {process.exitcode}.{resume}",
+                stage=stage,
+                kind="crashed",
+            )
     finally:
         if process.is_alive():
             process.terminate()
@@ -228,9 +272,6 @@ def isolated(stage, cfg, cache, inputs, assets, registry, checkpoint=None):
     body = read(result)
     result.unlink()
     if "error" in body:
-        message = body["message"] or "Check models, device and profile"
-        raise RuntimeError(
-            f"{stage} failed ({body['error']}, {body['location']}). {message}.{resume}"
-        )
+        _failure(stage, body)
     body["metrics"]["wall_seconds"] = round(perf_counter() - started, 4)
     return body["data"], body["metrics"]

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "parrotletx"
-version = "0.4.1"
+version = "0.4.2"
 description = "Modular speech processing primitives for Conversation Harness"
 license-files = ["LICENSE-BSD-2-Clause.txt", "NOTICE.txt"]
 requires-python = ">=3.10"

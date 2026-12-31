@@ -1,12 +1,18 @@
 # Codex Desktop handoff
 
-Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local Git repository contains the starter baseline and implementation history. There is no remote configured. Keep private AWS inputs outside the checkout.
+Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local Git repository contains the starter baseline and implementation history. Keep private AWS inputs outside the checkout.
+
+## Changes in 0.4.2
+
+A worker keeps the recognizer loaded and processes a private queue. Read the section on the worker in the [architecture](ARCHITECTURE.md#worker-and-queue), then `jobs.py`, `service.py` and `tests/test_service.py`. `run_pipeline` accepts the loaded model as `recognizer`, and `transcribe` accepts `languages` for one recording. Existing commands and calls work as before.
+
+The next step is the stability run of 50 jobs on the T4. After that come keeping the small models loaded, which takes 17 to 29 seconds per recording now, and running the speaker model next to recognition. A web service belongs on top of the queue, in a later release.
 
 ## Changes in 0.4.1
 
 An independent review and the first Kannada run on the T4 led to four changes. The detector looks again for quiet voices when `quiet_speech` is on. A replay no longer repeats outdated findings. The ASR-only path returns status 3 for incomplete recordings. The T4 results of 0.4.0 are in the [validation record](VALIDATION.md). `configs/clinic.yaml` turns the new check on, and `configs/t4.yaml` still keeps the behavior of 0.3.1.
 
-The T4 run recovered 41 of the 42 missing words of the public Kannada clip and left the text of the two other recordings unchanged. The next step is to keep the recognizer loaded between recordings, which saves about 50 seconds each time. After that, the pipeline needs recordings from a clinic room, made with consent.
+The T4 run recovered 41 of the 42 missing words of the public Kannada clip and left the text of the two other recordings unchanged. The pipeline needs recordings from a clinic room, made with consent.
 
 ## Changes in 0.4.0
 

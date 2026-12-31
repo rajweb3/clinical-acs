@@ -11,13 +11,19 @@ from . import load_audio, load_chunks
 from .config import Settings
 from .diarization.nemotron import speaker_library
 from .errors import explain
+from .jobs import JobQueue, seconds_between
 from .models import LOCK, fetch, required, verify
 from .pipeline import run_pipeline, software
 from .resources import survey
 from .schema import RATE
+from .service import serve
 from .storage import read, read_verified_run
 from .transcribe import parse_failed
 
+COMMANDS = (
+    *("doctor", "inspect", "run", "verify", "fetch", "evaluate", "compare", "check-run"),
+    *("worker", "submit", "jobs", "cancel"),
+)
 # Exit status of a finished run that still has failed intervals.
 INCOMPLETE = 3
 
@@ -54,6 +60,27 @@ def parser():
         # argparse checks an empty list against the choices, so verify checks names itself.
         names = {"nargs": "*"} if action == "verify" else {"nargs": "+", "choices": list(LOCK)}
         p.add_argument("assets", metavar="asset", help=", ".join(LOCK), **names)
+    p = subs.add_parser(
+        "worker", help="Keep the recognizer loaded and process a queue of recordings"
+    )
+    profile(p)
+    p.add_argument("--queue", type=Path, required=True, help="Private directory of the queue")
+    p.add_argument("--runs", type=Path, required=True, help="One private directory per job")
+    p.add_argument("--device", choices=["cuda", "cpu"])
+    p.add_argument("--drain", action="store_true", help="Stop when the queue is empty")
+    p = subs.add_parser("submit", help="Add recordings to the queue of a worker")
+    p.add_argument("audio", nargs="+")
+    p.add_argument("--queue", type=Path, required=True)
+    p.add_argument(
+        "--languages", nargs="+", choices=["hi", "kn", "en"], help="Default: those of the worker"
+    )
+    p.add_argument("--again", action="store_true", help="Separate run of a finished recording")
+    p = subs.add_parser("jobs", help="List the jobs of a queue with their states and times")
+    p.add_argument("--queue", type=Path, required=True)
+    p.add_argument("--json", action="store_true", help="All fields, for programs")
+    p = subs.add_parser("cancel", help="Cancel a waiting or running job")
+    p.add_argument("job")
+    p.add_argument("--queue", type=Path, required=True)
     p = subs.add_parser("run", help="Run or replay one recording")
     profile(p)
     p.add_argument("audio")
@@ -105,7 +132,52 @@ def parser():
     return app
 
 
+def table(jobs, worker):
+    """The queue for people. Times are rounded, and the newest job comes last."""
+
+    def cell(value):
+        return "-" if value is None else f"{value:.0f} s"
+
+    lines = [
+        f"worker: {worker}",
+        f"{'STATE':<16} {'WAITED':>7} {'WORKED':>7}  {'LANGUAGES':<9} JOB",
+    ]
+    for job in jobs:
+        measured = job.get("metrics") or {}
+        waited = measured.get("queue_seconds")
+        if waited is None and job["state"] == "processing":
+            waited = seconds_between(
+                job["submitted_at"], job.get("started_at", job["submitted_at"])
+            )
+        languages = " ".join(job["languages"] or ["profile"])
+        line = f"{job['state']:<16} {cell(waited):>7} {cell(measured.get('processing_seconds')):>7}"
+        lines.append(f"{line}  {languages:<9} {job['id']}")
+        if job["state"] == "failed" and job["errors"]:
+            lines.append(f"    {job['errors'][-1]['message']}")
+    return "\n".join(lines)
+
+
+def queue_command(args):
+    queue = JobQueue(args.queue)
+    if args.command == "submit":
+        jobs = [queue.submit(a, args.languages, again=args.again) for a in args.audio]
+        return {"submitted": [job["id"] for job in jobs]}
+    if args.command == "cancel":
+        return {"job": args.job, "state": queue.cancel(args.job)}
+    status = queue.folder / "worker.json"
+    status = read(status) if status.is_file() else {}
+    if not queue.has_worker():
+        status = {"state": "not running", "message": status.get("message")}
+    jobs = queue.jobs()
+    if args.json:
+        return {"worker": status, "jobs": jobs}
+    reason = f". {status['message']}" if status.get("message") else ""
+    return table(jobs, status.get("state", "loading") + reason)
+
+
 def execute(args):
+    if args.command in ("submit", "cancel", "jobs"):
+        return queue_command(args)
     if args.command == "inspect":
         audio = load_audio(args.audio)
         chunks = load_chunks(args.chunks, len(audio), allow_partial=True) if args.chunks else []
@@ -139,6 +211,8 @@ def execute(args):
     cfg = Settings.load(
         args.config, **{k: v for k, v in vars(args).items() if k in Settings.__dataclass_fields__}
     )
+    if args.command == "worker":
+        return {"finished": serve(JobQueue(args.queue), args.runs, cfg, drain=args.drain)}
     if args.command == "doctor":
         report = {
             "versions": software(),
@@ -183,17 +257,15 @@ def execute(args):
 
 def main():
     argv = sys.argv[1:]
-    if (
-        len(argv) == 2
-        and argv[0]
-        not in ("doctor", "inspect", "run", "verify", "fetch", "evaluate", "compare", "check-run")
-        and not argv[0].startswith("-")
-    ):
+    if len(argv) == 2 and argv[0] not in COMMANDS and not argv[0].startswith("-"):
         argv.insert(0, "inspect")
     args = parser().parse_args(argv)
     try:
         report = execute(args)
-        print(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
+        if isinstance(report, str):
+            print(report)
+        else:
+            print(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
     except Exception as exc:
         # Avoid printing library exceptions with paths, private text or tokens.
         message = explain(exc) or "Check input, models, profile and run directory"
@@ -204,6 +276,10 @@ def main():
     if args.command == "doctor" and not report["ready"]:
         raise SystemExit(1)
     if args.command == "run" and report["status"] == "incomplete":
+        raise SystemExit(INCOMPLETE)
+    if args.command == "worker" and report["finished"].get("failed"):
+        raise SystemExit(1)
+    if args.command == "worker" and report["finished"].get("incomplete"):
         raise SystemExit(INCOMPLETE)
 
 

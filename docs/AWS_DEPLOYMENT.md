@@ -1,6 +1,6 @@
 # AWS pilot runbook
 
-Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The 0.4.1 container ran on the T4.
+Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The 0.4.1 container ran on the T4. The worker of 0.4.2 has not been tested there.
 
 ## 1. Verify resources first
 
@@ -128,7 +128,40 @@ root="${PX_RUNS:-$HOME/parrotletx-runs}"
 parrotletx compare "$root/$PX_TAG-full-sambhu1/session.json" "$root/$PX_TAG-batch-sambhu1/session.json"
 ```
 
-### Recovery
+## 6. Keep the model loaded
+
+The worker loads the recognizer once and then processes every recording that you submit. It uses [configs/clinic.yaml](../configs/clinic.yaml) unless `PX_CONFIG` names another profile.
+
+```bash
+bash deploy/ec2.sh worker
+PX_LANGUAGES="hi en" bash deploy/ec2.sh submit visit1
+PX_LANGUAGES="kn en" bash deploy/ec2.sh submit visit2
+bash deploy/ec2.sh jobs
+bash deploy/ec2.sh stop
+```
+
+`worker` returns when the model is ready and leaves the container running in the background. `submit`, `jobs`, `cancel JOB` and `stop` work from any terminal and need no GPU. Results are in `~/parrotletx-runs/<job>`. `stop` returns a running job to the queue, and the next worker continues it. The worker does not start by itself after a restart of the instance.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PX_QUEUE` | `~/parrotletx-queue` | Private directory of the queue |
+| `PX_AGAIN` | 0 | Set to 1 to submit a finished recording once more |
+| `PX_READY_SECONDS` | 600 | How long `worker` waits for the model |
+
+`docker logs parrotletx-worker` shows one line per event, without transcripts. If the worker stopped by itself, for example because less than 1 GiB of disk space was free, `jobs` shows the reason. Start it again with `worker`, and it continues with the waiting jobs.
+
+Finished jobs stay in the queue directory as a record. Delete them together with their run directories under your retention process.
+
+### Test the stability
+
+```bash
+PX_JOBS=50 PX_TAG=soak01 bash deploy/ec2.sh stability \
+  eka-hindi-combined=hi,en conversation-3min=en kannada-public=kn,en
+```
+
+This processes the recordings in turn, 50 jobs in total, with one loaded model. It fails when a job fails, when the same recording gives another result, when a result differs from the earlier run `v041-full-NAME`, or when free memory shrinks. Set `PX_REFERENCE` for another earlier run. All figures are in `report.json` in the directory `stability-<tag>`. Allow about one minute per job.
+
+## 7. Recovery
 
 - If the helper fails on one file, use the same tag and retry only that file, for example `PX_RESUME=1 bash deploy/ec2.sh replay sambhu1`. If no run manifest was created, choose a new tag and retry without the resume flag. The helper reserves an output directory before starting the container.
 - A timeout, bad model digest or failed worker prevents a complete status. Read the message, then check GPU headroom, the exact profile and asset verification. Never silently substitute FP16. For a token-limit error, set a shorter window or a larger token cap in a copied profile, pass it with `PX_CONFIG` and use a new tag.

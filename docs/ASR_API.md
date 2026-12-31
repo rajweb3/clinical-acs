@@ -62,6 +62,28 @@ The return value is a JSON-compatible `TranscriptionResult`. Importing the packa
 
 The window end is exclusive. Word timing and speaker labels come from the downstream stages. No file is written by `transcribe`. Use a context manager or call `model.close()`. Calls on one handle are serial. Concurrent or reentrant calls fail with a busy error. Repeated close calls are safe. The handle releases its own references. Process isolation in the full runner remains preferable for enforcing GPU stage boundaries.
 
+### One model for recordings in different languages
+
+```python
+with px.load_model("~/parrotlet/model", config="configs/clinic.yaml") as model:
+    first = model.transcribe("visit1.wav", languages=["hi", "en"])
+    second = model.transcribe("visit2.wav", languages=["kn", "en"])
+```
+
+`languages` applies to one call. Without it, the loaded configuration applies. The result lists them under `provenance.script_lock`.
+
+The full pipeline can use the same loaded model. Its settings must match, except for the languages and those of later stages.
+
+```python
+from dataclasses import replace
+
+with px.load_model("~/parrotlet/model", config="configs/clinic.yaml") as model:
+    cfg = replace(model.settings, languages=("kn", "en"))
+    session = px.run_pipeline("visit2.wav", "runs/visit2", cfg, recognizer=model)
+```
+
+`px.JobQueue` and `px.serve` are the queue and the worker behind the command line.
+
 ### Keep the text in the letters of the clinic
 
 ```python

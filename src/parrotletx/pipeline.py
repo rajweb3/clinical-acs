@@ -3,7 +3,9 @@
 import hashlib
 import shutil
 import uuid
+from contextlib import nullcontext
 from dataclasses import asdict
+from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,7 +26,7 @@ from .session import carried_flags, exports, make_session
 from .storage import WINDOWS, Checkpoints, digest, discard_leftovers, locked, read, write
 from .transcribe import parse_chunks, parse_failed
 from .version import __version__
-from .workers import isolated, stoppable
+from .workers import isolated, resident, stoppable
 
 
 def software():
@@ -53,11 +55,18 @@ def run_pipeline(
     resume=False,
     registry=None,
     registry_revision=None,
+    recognizer=None,
+    progress_callback=None,
 ):
     """Run one consultation. Custom factories must be importable, pickleable and versioned.
 
     With failure_policy strict, a window without usable text raises. Finished windows are
     kept for resume. With partial, the run ends as incomplete and lists failed intervals.
+
+    recognizer is an open model from load_model. Speech detection and recognition then run in
+    this process and the model stays loaded. The result and its files are the same.
+    progress_callback receives a stage name and a fraction, at the start of each stage and
+    after each recognized window.
     """
     if chunks_path is not None and transcription is not None:
         raise ValueError("Provide either chunks_path or transcription")
@@ -66,6 +75,8 @@ def run_pipeline(
     ):
         raise ValueError("transcription must be a result from model.transcribe()")
     replay = chunks_path is not None or transcription is not None
+    if replay and recognizer is not None:
+        raise ValueError("A replay does not recognize speech. Leave recognizer out")
     cfg = settings or Settings()
     if registry and not registry_revision:
         raise ValueError("A custom registry needs a version for checkpoint invalidation")
@@ -79,7 +90,8 @@ def run_pipeline(
         raise ValueError("No registered factory for the requested provider")
     folder = Path(output)
     started = perf_counter()
-    with stoppable(), locked(folder):
+    lent = nullcontext({}) if recognizer is None else recognizer.lend(cfg)
+    with stoppable(), locked(folder), lent as loaded:
         manifest = folder / "run.json"
         if not resume and any(p.name != ".lock" for p in folder.iterdir()):
             raise FileExistsError("Choose an empty run directory or use --resume")
@@ -151,6 +163,13 @@ def run_pipeline(
                 checkpoint = (str(folder / WINDOWS), key) if name == "asr" else None
 
                 def execute():
+                    if progress_callback is not None:
+                        progress_callback(name, 0.0)
+                    if loaded and name in ("vad", "asr"):
+                        report = None
+                        if progress_callback is not None:
+                            report = partial(progress_callback, name)
+                        return resident(name, cfg, audio, inputs, loaded, checkpoint, report)
                     path = Path(tmp) / "audio.npy"
                     if not path.exists():
                         np.save(path, audio, allow_pickle=False)

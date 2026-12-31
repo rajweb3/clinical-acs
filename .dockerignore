@@ -17,5 +17,6 @@
 !configs/clinic.yaml
 !examples/
 !examples/reuse_model.py
+!examples/stability.py
 **/__pycache__/
 **/*.egg-info/
