@@ -68,7 +68,9 @@ The same three recordings then ran again on the T4, with a new image.
 
 A replay on a CPU with the real models had given the same result for Hindi. There, the name of the medicine starts at 11.34 seconds, and the sound after the pause before it starts at 11.30 seconds.
 
-**A side effect, now corrected.** The word that moved in the Kannada recording is the English word "Ferrous". The Kannada model knows eight Latin letters, among them four of the seven in this word, so the first version of the rule gave the word to the Kannada model. Now only letters of the model's own script may be missing. The rule was compared with that of 0.4.1 for every word of seven recordings, using the vocabularies of the three models. Only the Hindi words with ॉ or ः are treated differently. The first version had also changed two English words in an earlier Kannada recording. This last correction has not run on the T4 yet.
+**A side effect, now corrected.** The word that moved in the Kannada recording is the English word "Ferrous". The Kannada model knows eight Latin letters, among them four of the seven in this word, so the first version of the rule gave the word to the Kannada model. Now only letters of the model's own script may be missing. The rule was compared with that of 0.4.1 for every word of seven recordings, using the vocabularies of the three models. Only the Hindi words with ॉ or ः are treated differently. The first version had also changed two English words in an earlier Kannada recording.
+
+A third T4 run with this correction gave the expected result. No word of the English and Kannada recordings moved compared with the first run, no speaker changed, and all 94 words of the Hindi recording kept their time and speaker.
 
 ### Local checks of the worker
 
@@ -79,7 +81,7 @@ A replay on a CPU with the real models had given the same result for Hindi. Ther
 
 ### Limits of this evidence
 
-- The run of 50 recordings and the last correction of the timing rule have not run on the T4.
+- The run of 50 recordings has not run on the T4.
 - The recordings of the T4 trial are at most three minutes long. The memory for a long visit is not measured.
 - The miniature model shows that memory does not grow with the number of jobs. It says nothing about the amount on the T4.
 
