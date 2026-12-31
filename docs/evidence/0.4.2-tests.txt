@@ -3,10 +3,10 @@ macOS arm64, CPU only. Model libraries: PyTorch and torchaudio 2.9.1, Transforme
 Speaker library: Transformers 5.27.1 in its own directory. It needs Python 3.11 or later.
 EC2 helper tests used simulated docker, nvidia-smi and free, and a local flock replacement.
 
-A  Python 3.11.18, source, model and speaker libraries: passed 214, failed 0, skipped 0, total 214
-B  Python 3.10.22, source, model libraries: passed 213, failed 0, skipped 1, total 214
-C  Python 3.11.18, installed wheel, model and speaker libraries: passed 214, failed 0, skipped 0, total 214
-D  Python 3.11.18, installed wheel, required dependencies only: passed 189, failed 0, skipped 25, total 214
+A  Python 3.11.18, source, model and speaker libraries: passed 216, failed 0, skipped 0, total 216
+B  Python 3.10.22, source, model libraries: passed 215, failed 0, skipped 1, total 216
+C  Python 3.11.18, installed wheel, model and speaker libraries: passed 216, failed 0, skipped 0, total 216
+D  Python 3.11.18, installed wheel, required dependencies only: passed 191, failed 0, skipped 25, total 216
 
 Test                                                                                             A     B     C     D
 test_asr_api.ExampleTests.test_exit_status                                                       pass  pass  pass  pass
@@ -207,9 +207,11 @@ test_speakers.WorkerTests.test_verify_without_names_uses_the_profile            
 test_word_times.AlignerTests.test_letter_that_the_model_lacks                                    pass  pass  pass  pass
 test_word_times.AlignerTests.test_lone_punctuation                                               pass  pass  pass  pass
 test_word_times.AlignerTests.test_most_letters_must_be_known                                     pass  pass  pass  pass
+test_word_times.AlignerTests.test_only_letters_of_the_own_script_may_be_missing                  pass  pass  pass  pass
 test_word_times.AlignerTests.test_weak_words                                                     pass  pass  pass  pass
 test_word_times.GapTests.test_language_choice                                                    pass  pass  pass  pass
 test_word_times.GapTests.test_window_edges                                                       pass  pass  pass  pass
+test_word_times.MixedWindowTests.test_english_words_stay_with_the_english_model                  pass  pass  pass  pass
 test_word_times.MixedWindowTests.test_in_process_route                                           pass  pass  pass  pass
 test_word_times.MixedWindowTests.test_isolated_route                                             pass  pass  pass  pass
 test_word_times.MixedWindowTests.test_missing_letter_on_both_routes                              pass  pass  pass  pass

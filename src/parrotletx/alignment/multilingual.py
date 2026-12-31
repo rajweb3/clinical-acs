@@ -7,7 +7,7 @@ from collections import defaultdict
 from ..schema import Chunk
 from ..transcribe import align
 from .router import bounded_gaps, second_language
-from .wav2vec2 import labels_for, unresolved
+from .wav2vec2 import labels_for, unknown_letters, unresolved
 
 
 def align_multilingual(audio, chunks, paths, load, *, extended=False):
@@ -16,10 +16,10 @@ def align_multilingual(audio, chunks, paths, load, *, extended=False):
         for lang, folder in paths.items()
     }
 
+    unknown = {lang: unknown_letters(vocab) if extended else None for lang, vocab in vocabs.items()}
+
     def supported(lang, word):
-        vocab = vocabs[lang]
-        unknown = vocab.get("[UNK]", vocab.get("<unk>")) if extended else None
-        return labels_for(word, vocab, "|", -1, unknown) is not None
+        return labels_for(word, vocabs[lang], "|", -1, unknown[lang]) is not None
 
     def choose(text):
         words = text.split()

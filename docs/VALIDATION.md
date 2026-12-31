@@ -6,12 +6,12 @@ A worker keeps the recognizer loaded and processes a queue. Per-test results are
 
 | Environment (macOS arm64, CPU) | Passed | Failed | Skipped |
 |---|---:|---:|---:|
-| Python 3.11.18, source, model and speaker libraries | 214 | 0 | 0 |
-| Python 3.10.22, source, model libraries | 213 | 0 | 1 |
-| Python 3.11.18, installed wheel, model and speaker libraries | 214 | 0 | 0 |
-| Python 3.11.18, installed wheel, required dependencies only | 189 | 0 | 25 |
+| Python 3.11.18, source, model and speaker libraries | 216 | 0 | 0 |
+| Python 3.10.22, source, model libraries | 215 | 0 | 1 |
+| Python 3.11.18, installed wheel, model and speaker libraries | 216 | 0 | 0 |
+| Python 3.11.18, installed wheel, required dependencies only | 191 | 0 | 25 |
 
-The skipped tests need PyTorch, Transformers, SciPy or the speaker library. Python 3.12 was not run again for this release. 82 single changes that each disable one safeguard were applied in a temporary copy, and every one failed at least one test.
+The skipped tests need PyTorch, Transformers, SciPy or the speaker library. Python 3.12 was not run again for this release. 92 single changes that each disable one safeguard were applied in a temporary copy, and every one failed at least one test.
 
 ### T4 trial before the change
 
@@ -56,7 +56,19 @@ The recognizer was loaded once, in 49 seconds. 3.8 GiB of GPU memory were free b
 - **Language tags.** Three of the six windows started with `<hi>` or `<en-in>`, and the conversation showed these tags as unknown speech.
 - **Missing letters.** Five Hindi words with ॉ or ः had no time and no speaker, among them the name of a medicine.
 
-A trial version of both corrections was replayed on a CPU, with the text of the T4 run and the real timing and speaker models. All 94 spoken words of the Hindi recording got a time and a speaker. No other word moved by more than 0.02 seconds. The name of the medicine starts at 11.34 seconds, and the sound after the pause before it starts at 11.30 seconds. In the English recording, only the tag disappeared. The final code has not run on the T4 yet.
+The same three recordings then ran again on the T4, with a new image.
+
+| Compared with the first run | English | Hindi | Kannada |
+|---|---:|---:|---:|
+| Text | identical | identical | identical |
+| Spoken words with a time and a speaker | 111 of 113, as before | 94 of 94, before 89 | 74 of 75, as before |
+| Tags in the conversation | 0, before 1 | 0, before 2 | 0, as before |
+| Words that moved by more than 0.02 s | 0 | 0 | 1 |
+| Speakers that changed | 0 | 0 | 0 |
+
+A replay on a CPU with the real models had given the same result for Hindi. There, the name of the medicine starts at 11.34 seconds, and the sound after the pause before it starts at 11.30 seconds.
+
+**A side effect, now corrected.** The word that moved in the Kannada recording is the English word "Ferrous". The Kannada model knows eight Latin letters, among them four of the seven in this word, so the first version of the rule gave the word to the Kannada model. Now only letters of the model's own script may be missing. The rule was compared with that of 0.4.1 for every word of seven recordings, using the vocabularies of the three models. Only the Hindi words with ॉ or ः are treated differently. The first version had also changed two English words in an earlier Kannada recording. This last correction has not run on the T4 yet.
 
 ### Local checks of the worker
 
@@ -67,7 +79,7 @@ A trial version of both corrections was replayed on a CPU, with the text of the 
 
 ### Limits of this evidence
 
-- The run of 50 recordings and the two corrections have not run on the T4.
+- The run of 50 recordings and the last correction of the timing rule have not run on the T4.
 - The recordings of the T4 trial are at most three minutes long. The memory for a long visit is not measured.
 - The miniature model shows that memory does not grow with the number of jobs. It says nothing about the amount on the T4.
 

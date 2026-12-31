@@ -11,11 +11,13 @@ import numpy as np
 import parrotletx as px
 from parrotletx.alignment.multilingual import align_multilingual
 from parrotletx.alignment.router import bounded_gaps, second_language
-from parrotletx.alignment.wav2vec2 import Wav2Vec2Aligner, labels_for
+from parrotletx.alignment.wav2vec2 import Wav2Vec2Aligner, labels_for, unknown_letters
 from parrotletx.schema import Chunk, Span, Timeline, Turn, Word
 from parrotletx.session import make_session
 
 HINDI = {"न": 1, "ह": 2, "|": 3, "[UNK]": 4}
+# Like the Kannada model, which also knows eight Latin letters.
+WITH_LATIN = {**HINDI, "a": 5}
 ENGLISH = {"a": 1, "b": 2, "|": 3}
 
 
@@ -28,9 +30,7 @@ def aligner(vocab, **options):
         def eval(self):
             return self
 
-    tokenizer = SimpleNamespace(
-        get_vocab=lambda: vocab, word_delimiter_token="|", unk_token_id=vocab.get("[UNK]")
-    )
+    tokenizer = SimpleNamespace(get_vocab=lambda: vocab, word_delimiter_token="|")
     return Wav2Vec2Aligner(
         SimpleNamespace(tokenizer=tokenizer), Model(), min_score=0.5, language="test", **options
     )
@@ -38,7 +38,7 @@ def aligner(vocab, **options):
 
 def scores(*rows):
     """One dict of label to probability per frame. The rest goes to the blank label."""
-    result = np.full((len(rows), 5), 1e-6)
+    result = np.full((len(rows), 6), 1e-6)
     for line, row in zip(result, rows):
         for label, value in row.items():
             line[label] = value
@@ -102,8 +102,20 @@ class AlignerTests(unittest.TestCase):
             ("न+", None),
         ):
             with self.subTest(word=word):
-                self.assertEqual(labels_for(word, HINDI, "|", 0, 4), expected)
+                self.assertEqual(labels_for(word, HINDI, "|", 0, unknown_letters(HINDI)), expected)
         self.assertIsNone(labels_for("नॉन", HINDI, "|", 0))
+
+    def test_only_letters_of_the_own_script_may_be_missing(self):
+        """The Kannada model took the English word Ferrous, because it knows four of its letters."""
+        self.assertEqual(unknown_letters(WITH_LATIN), (4, "DEVANAGARI"))
+        self.assertEqual(unknown_letters({"A": 0, "<unk>": 3, "|": 4, "'": 5}), (3, "LATIN"))
+        self.assertIsNone(unknown_letters(ENGLISH))
+        self.assertIsNone(unknown_letters({"[UNK]": 0}))
+        for word, expected in (("aa", [5, 5]), ("ab", None), ("aab", None), ("aनॉन", [5, 1, 4, 1])):
+            with self.subTest(word=word):
+                self.assertEqual(
+                    labels_for(word, WITH_LATIN, "|", 0, unknown_letters(WITH_LATIN)), expected
+                )
 
 
 class GapTests(unittest.TestCase):
@@ -160,8 +172,10 @@ class MixedWindowTests(unittest.TestCase):
         self.audio = np.concatenate((np.zeros(1000, "float32"), self.SOUND))
         self.calls = []
 
+    vocabs = {"hi": HINDI, "en": ENGLISH}
+
     def provider(self, lang, extended):
-        base = aligner({"hi": HINDI, "en": ENGLISH}[lang], extended=extended)
+        base = aligner(self.vocabs[lang], extended=extended)
         heard = {"hi": {11: 1, 12: 2}, "en": {1: 1, 2: 2}}[lang]
 
         def align(clip, chunk):
@@ -192,7 +206,7 @@ class MixedWindowTests(unittest.TestCase):
     def isolated(self, chunk, extended):
         with TemporaryDirectory() as tmp:
             paths = {k: Path(tmp) / k for k in ("hi", "en")}
-            for lang, vocab in (("hi", HINDI), ("en", ENGLISH)):
+            for lang, vocab in self.vocabs.items():
                 paths[lang].mkdir()
                 (paths[lang] / "vocab.json").write_text(json.dumps(vocab))
             return align_multilingual(
@@ -226,6 +240,19 @@ class MixedWindowTests(unittest.TestCase):
                     [w.span for w in words], [Span(1000, 1010), Span(1020, 1050), Span(1060, 1070)]
                 )
                 self.assertEqual([w.weak for w in words], [False, True, False])
+
+    def test_english_words_stay_with_the_english_model(self):
+        self.vocabs = {"hi": WITH_LATIN, "en": ENGLISH}
+        sound = np.repeat([11, 12, 0, 1, 2, 0, 12, 11], 10).astype("float32")
+        self.audio = np.concatenate((np.zeros(1000, "float32"), sound))
+        chunk = Chunk("c", Span(1000, 1080), "नह ab हन")
+        for route in (self.isolated, self.in_process):
+            with self.subTest(route.__name__):
+                self.calls.clear()
+                words = route(chunk, True)
+                self.assertEqual([c[:2] for c in self.calls], [("hi", chunk.text), ("en", "ab")])
+                self.assertEqual(words[1].span, Span(1030, 1050))
+                self.assertEqual([w.weak for w in words], [False, False, False])
 
 
 class SessionTests(unittest.TestCase):

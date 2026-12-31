@@ -169,7 +169,7 @@ The candidates are acoustic models for experiments. Their ASR results do not est
 | A letter scores below `min_token_score` | Untimed, `low_evidence` | Timed, `weak_timing: true` and a review flag |
 | English words at the start or end of a window | Untimed | Retried between the window edge and the nearest timed word |
 | English words next to a number or marker | Untimed | Retried. The number or marker stays untimed |
-| A Hindi word with a letter that the model lacks, such as ॉ, ऑ or ः | Untimed | Timed by its other letters if at least half are known. Always `weak_timing: true` |
+| A Hindi word with a letter that the model lacks, such as ॉ, ऑ or ः | Untimed | Timed by its other letters if at least half are known. Always `weak_timing: true`. An English word never counts as such a word for the Hindi or Kannada model |
 | A lone punctuation mark | `unsupported_script` with a flag | `punctuation` without a flag |
 
 A weak time is an acoustic result, never an interpolation. On one Hindi-English clip, small changes to the audio moved 18 of 119 Hindi words by more than 0.15 seconds. Of these, 17 were marked weak, and 1 of the 45 unmarked words moved. Treat a weak time as a place to listen, and check the speaker of such a word when it matters.

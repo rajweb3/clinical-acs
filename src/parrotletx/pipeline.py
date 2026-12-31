@@ -30,7 +30,7 @@ from .workers import isolated, resident, stoppable
 
 # Part of every cache key, next to the package version. Raise it when a stage gives another
 # result within one version.
-STAGE_REVISION = 2
+STAGE_REVISION = 3
 
 
 def software():

@@ -19,7 +19,7 @@ The recognizer stays loaded between recordings. All commands, Python calls and f
 ### Fixed
 
 - **Language tags.** The recognizer often starts a window with a tag such as `<hi>` or `<en-in>`. The conversation showed it as if somebody had said it. Now it is in no line and does not count as a word error. The source text keeps it. A tag in another place or of another language gets a review flag, and a window with nothing but a tag counts as missing text.
-- **Hindi words with a letter that the timing model lacks.** The model does not know ॉ, ऑ and ः. Words such as मेटफॉर्मिन and डॉक्टर had no time and therefore no speaker. With `word_times: extended`, their other letters now carry the time, which is always marked as weak.
+- **Hindi words with a letter that the timing model lacks.** The model does not know ॉ, ऑ and ः. Words such as मेटफॉर्मिन and डॉक्टर had no time and therefore no speaker. With `word_times: extended`, their other letters now carry the time, which is always marked as weak. This applies only to letters of the model's own script, so English words still go to the English model.
 
 ### Changed
 
@@ -28,10 +28,10 @@ The recognizer stays loaded between recordings. All commands, Python calls and f
 
 ### Tests
 
-- 49 new tests, 214 in total. They pass on Python 3.10 and 3.11 and against the installed wheel. 82 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
+- 51 new tests, 216 in total. They pass on Python 3.10 and 3.11 and against the installed wheel. 92 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
 - In a T4 trial before this release, four recordings gave identical sessions with the recognizer kept loaded. Each took 44 to 66 seconds instead of 114 to 177.
-- On the T4, the worker processed three recordings in English, Hindi and Kannada with one model load. That was before the two fixes above.
-- **Not tested:** the two fixes on the T4, and 50 recordings in a row on the T4.
+- On the T4, the worker processed three recordings in English, Hindi and Kannada with one model load, before and after the two fixes. With them, all 94 words of the Hindi recording have a time and a speaker instead of 89.
+- **Not tested:** 50 recordings in a row on the T4, and the last correction of the second fix there. It keeps English words in Kannada recordings with the English timing model.
 
 ### Compatibility
 

@@ -1,6 +1,7 @@
 """Character CTC alignment with explicit unknown regions on the source clock."""
 
 import unicodedata
+from collections import Counter
 
 import numpy as np
 
@@ -25,15 +26,32 @@ def symbols(text):
     return [c for c in chars if not unicodedata.category(c).startswith("P") or c == "'"]
 
 
+def script(char):
+    """First word of the Unicode name, which is the script for every letter."""
+    return unicodedata.name(char, "").partition(" ")[0]
+
+
+def unknown_letters(vocab):
+    """The label for letters that a model lacks, and the one script for which it may be used.
+
+    Models can know a few letters of another script. The Kannada model knows eight Latin ones,
+    and an English word must still go to the English model.
+    """
+    label = vocab.get("[UNK]", vocab.get("<unk>"))
+    scripts = Counter(script(c) for c in vocab if len(c) == 1 and c.isalpha())
+    return (label, scripts.most_common(1)[0][0]) if scripts and label is not None else None
+
+
 def labels_for(word, vocab, separator, blank, unknown=None):
     """Labels for the letters of a word, or None if this vocabulary cannot spell it.
 
-    A model may lack single letters of its script. The Hindi model has none for candra O, the
-    vowel in the Hindi spelling of doctor. With unknown, such a letter gets that label, and the
-    known letters carry the time of the word. At least half of the letters must be known.
+    A model may lack single letters of its own script. The Hindi model has none for candra O,
+    the vowel in the Hindi spelling of doctor. With unknown_letters, the known letters carry
+    the time of such a word. At least half of the letters must be known.
     """
     if is_marker(word) or len(word) > 256:
         return None
+    label, own = unknown or (None, None)
     ids = []
     missing = 0
     for char in symbols(spoken(word)):
@@ -42,9 +60,8 @@ def labels_for(word, vocab, separator, blank, unknown=None):
         key = next(
             (c for c in (char, char.lower(), char.upper()) if len(c) == 1 and c in vocab), None
         )
-        letter = unicodedata.category(char)[0] in "LM"
-        if key is None and letter and unknown is not None:
-            ids.append(unknown)
+        if key is None and label is not None and script(char) == own:
+            ids.append(label)
             missing += 1
             continue
         if key is None or key == separator or vocab[key] == blank:
@@ -72,7 +89,7 @@ class Wav2Vec2Aligner:
         self.blank = model.config.pad_token_id
         self.vocab = processor.tokenizer.get_vocab()
         self.separator = processor.tokenizer.word_delimiter_token
-        self.unknown = getattr(processor.tokenizer, "unk_token_id", None) if extended else None
+        self.unknown = unknown_letters(self.vocab) if extended else None
         self.stride = int(model.config.inputs_to_logits_ratio)
         width = step = 1
         for kernel, stride in zip(
@@ -142,7 +159,8 @@ class Wav2Vec2Aligner:
             i, j = pair
             lo = chunk.span.start + self.offset + spans[i][0] * self.stride
             hi = min(chunk.span.end, chunk.span.start + self.offset + spans[j - 1][1] * self.stride)
-            known = [s for s, label in zip(scores[i:j], ids[i:j]) if label != self.unknown]
+            unknown = self.unknown and self.unknown[0]
+            known = [s for s, label in zip(scores[i:j], ids[i:j]) if label != unknown]
             score = min(known)
             # Without one of its letters, the time of a word is never certain.
             weak = score < self.min_score or len(known) < j - i
