@@ -6,7 +6,9 @@ Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local
 
 A worker keeps the recognizer loaded and processes a private queue. Read the section on the worker in the [architecture](ARCHITECTURE.md#worker-and-queue), then `jobs.py`, `service.py` and `tests/test_service.py`. `run_pipeline` accepts the loaded model as `recognizer`, and `transcribe` accepts `languages` for one recording. Existing commands and calls work as before.
 
-The next step is the stability run of 50 jobs on the T4. After that come keeping the small models loaded, which takes 17 to 29 seconds per recording now, and running the speaker model next to recognition. A web service belongs on top of the queue, in a later release.
+The first T4 run of the worker led to two corrections. Language tags of the recognizer are in no conversation line, and Hindi words with a letter that the timing model lacks get a time. `STAGE_REVISION` in `pipeline.py` is part of every cache key. Raise it when a stage changes its result within one version.
+
+The next step is to confirm both corrections on the T4, then the stability run of 50 jobs. After that come keeping the small models loaded, which takes 17 to 29 seconds per recording now, and running the speaker model next to recognition. A web service belongs on top of the queue, in a later release.
 
 ## Changes in 0.4.1
 

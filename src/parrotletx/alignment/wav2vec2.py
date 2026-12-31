@@ -4,18 +4,18 @@ import unicodedata
 
 import numpy as np
 
-from ..schema import RATE, Span, Word
+from ..schema import RATE, Span, Word, is_marker, spoken
 from .ctc import token_frames
 
 
 def unresolved(chunk, reason):
     return [
-        Word(chunk.id, w, None, "marker" if "<is>" in w else reason) for w in chunk.text.split()
+        Word(chunk.id, w, None, "marker" if is_marker(w) else reason) for w in chunk.text.split()
     ]
 
 
 def untimed_reason(word, extended):
-    if "<is>" in word:
+    if is_marker(word):
         return "marker"
     return "punctuation" if extended and not symbols(word) else "unsupported_script"
 
@@ -25,27 +25,40 @@ def symbols(text):
     return [c for c in chars if not unicodedata.category(c).startswith("P") or c == "'"]
 
 
-def labels_for(word, vocab, separator, blank):
-    if "<is>" in word or len(word) > 256:
+def labels_for(word, vocab, separator, blank, unknown=None):
+    """Labels for the letters of a word, or None if this vocabulary cannot spell it.
+
+    A model may lack single letters of its script. The Hindi model has none for candra O, the
+    vowel in the Hindi spelling of doctor. With unknown, such a letter gets that label, and the
+    known letters carry the time of the word. At least half of the letters must be known.
+    """
+    if is_marker(word) or len(word) > 256:
         return None
     ids = []
-    for char in symbols(word):
+    missing = 0
+    for char in symbols(spoken(word)):
         if char.isnumeric():
             return None
         key = next(
             (c for c in (char, char.lower(), char.upper()) if len(c) == 1 and c in vocab), None
         )
+        letter = unicodedata.category(char)[0] in "LM"
+        if key is None and letter and unknown is not None:
+            ids.append(unknown)
+            missing += 1
+            continue
         if key is None or key == separator or vocab[key] == blank:
             return None
         ids.append(vocab[key])
-    return ids or None
+    return ids if ids and missing * 2 <= len(ids) else None
 
 
 class Wav2Vec2Aligner:
     """Time the words of one window. Words that this vocabulary cannot spell stay untimed.
 
     By default a word with a letter below min_score stays untimed too. Set extended to keep
-    its time and mark it as weak.
+    its time and mark it as weak. It then also times words with a letter that is missing in
+    the vocabulary, always as weak.
     """
 
     def __init__(self, processor, model, *, min_score, language="custom", extended=False):
@@ -59,6 +72,7 @@ class Wav2Vec2Aligner:
         self.blank = model.config.pad_token_id
         self.vocab = processor.tokenizer.get_vocab()
         self.separator = processor.tokenizer.word_delimiter_token
+        self.unknown = getattr(processor.tokenizer, "unk_token_id", None) if extended else None
         self.stride = int(model.config.inputs_to_logits_ratio)
         width = step = 1
         for kernel, stride in zip(
@@ -72,13 +86,13 @@ class Wav2Vec2Aligner:
     def _targets(self, text, gap_id=None):
         ids, ranges = [], []
         for word in text.split():
-            labels = labels_for(word, self.vocab, self.separator, self.blank)
+            labels = labels_for(word, self.vocab, self.separator, self.blank, self.unknown)
             if labels is None:
                 if gap_id is None:
                     return None
                 # One gap per unsupported run. No original word receives its time. Lone
                 # punctuation gets one too. Without it, nearby words moved to other speech.
-                if "<is>" not in word and (not ids or ids[-1] != gap_id):
+                if not is_marker(word) and (not ids or ids[-1] != gap_id):
                     ids.append(gap_id)
                 ranges.append(None)
                 continue
@@ -128,8 +142,10 @@ class Wav2Vec2Aligner:
             i, j = pair
             lo = chunk.span.start + self.offset + spans[i][0] * self.stride
             hi = min(chunk.span.end, chunk.span.start + self.offset + spans[j - 1][1] * self.stride)
-            score = min(scores[i:j])
-            weak = score < self.min_score
+            known = [s for s, label in zip(scores[i:j], ids[i:j]) if label != self.unknown]
+            score = min(known)
+            # Without one of its letters, the time of a word is never certain.
+            weak = score < self.min_score or len(known) < j - i
             if hi <= lo or weak and not self.extended:
                 result.append(Word(chunk.id, text, None, "low_evidence", score, self.language))
             else:

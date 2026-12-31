@@ -16,6 +16,11 @@ The recognizer stays loaded between recordings. All commands, Python calls and f
 - `examples/stability.py` runs many recordings through one worker. It checks equal results, failures and memory.
 - `deploy/ec2.sh` has the actions `worker`, `submit`, `jobs`, `cancel`, `stop` and `stability`.
 
+### Fixed
+
+- **Language tags.** The recognizer often starts a window with a tag such as `<hi>` or `<en-in>`. The conversation showed it as if somebody had said it. Now it is in no line and does not count as a word error. The source text keeps it. A tag in another place or of another language gets a review flag, and a window with nothing but a tag counts as missing text.
+- **Hindi words with a letter that the timing model lacks.** The model does not know ॉ, ऑ and ः. Words such as मेटफॉर्मिन and डॉक्टर had no time and therefore no speaker. With `word_times: extended`, their other letters now carry the time, which is always marked as weak.
+
 ### Changed
 
 - A failed stage raises `StageError` with `stage` and `kind`. It is still a `RuntimeError`, and a timeout is still a `TimeoutError`. A problem with a model file raises `ModelFileError`, which is still a `ValueError`.
@@ -23,9 +28,10 @@ The recognizer stays loaded between recordings. All commands, Python calls and f
 
 ### Tests
 
-- 39 new tests, 204 in total. They pass on Python 3.10 and 3.11 and against the installed wheel. 60 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
+- 49 new tests, 214 in total. They pass on Python 3.10 and 3.11 and against the installed wheel. 82 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
 - In a T4 trial before this release, four recordings gave identical sessions with the recognizer kept loaded. Each took 44 to 66 seconds instead of 114 to 177.
-- **Not tested:** the worker itself on the T4, and 50 recordings in a row on the T4.
+- On the T4, the worker processed three recordings in English, Hindi and Kannada with one model load. That was before the two fixes above.
+- **Not tested:** the two fixes on the T4, and 50 recordings in a row on the T4.
 
 ### Compatibility
 

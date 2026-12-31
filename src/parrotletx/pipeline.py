@@ -28,6 +28,10 @@ from .transcribe import parse_chunks, parse_failed
 from .version import __version__
 from .workers import isolated, resident, stoppable
 
+# Part of every cache key, next to the package version. Raise it when a stage gives another
+# result within one version.
+STAGE_REVISION = 2
+
 
 def software():
     versions = {}
@@ -150,6 +154,7 @@ def run_pipeline(
                 spec = dict(
                     audio=fingerprint,
                     version=__version__,
+                    stages=STAGE_REVISION,
                     runtime={**runtime, **(libraries or {})},
                     revision=registry_revision,
                     device=cfg.device,

@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from itertools import groupby
 
-from .schema import RATE, Span
+from .schema import MARKER, RATE, Span, is_marker, spoken
 from .transcribe import group_turns
 
 
@@ -52,6 +52,7 @@ def conversation_lines(assigned, chunks, turns=(), failed=()):
     Inside a line it is uncertain, unless that person spoke without a break around it and
     nobody else did. This keeps untimed numbers in a dose free of a misleading mark.
     A lone punctuation mark has no speaker to find and stays with the words before it.
+    A language tag of the recognizer is in no line, because nobody said it.
     """
     part = {c.id: sum(f.span.start < c.span.start for f in failed) for c in chunks}
     lines = []
@@ -70,6 +71,8 @@ def conversation_lines(assigned, chunks, turns=(), failed=()):
         )
 
     for item in assigned:
+        if is_marker(item.word.text):
+            continue
         if part[item.word.chunk_id] != current:
             # Never join words across an interval that has no text.
             close()
@@ -110,7 +113,7 @@ def conversation_text(session):
         uncertain = set(line["uncertain_word_ids"]) if line["speaker_id"] else set()
         parts = []
         for key, run in groupby(line["word_ids"], uncertain.__contains__):
-            text = " ".join(words[i]["text"] for i in run)
+            text = " ".join(spoken(words[i]["text"]) for i in run)
             parts.append(f"[? {text}]" if key else text)
         name = line["speaker_id"] or "UNKNOWN"
         if line.get("quiet_voice"):
@@ -171,11 +174,15 @@ def make_session(
     chunks_out = []
     word_ids = {}
     review = list(flags)
+    languages = provenance.get("settings", {}).get("languages", [])
     for chunk in chunks:
         chunks_out.append(
             dict(chunk_id=chunk.id, text=chunk.text, status="complete", **bounds(chunk.span))
         )
         last = chunk.span.start
+        # A window often starts with the tag of its language. Any other tag needs a look.
+        tag = MARKER.match(chunk.text) if spoken(chunk.text).strip() else None
+        usual = tag is not None and tag.group(1).lower() in languages
         for index, match in enumerate(re.finditer(r"\S+", chunk.text), 1):
             item = assigned[len(rows)]
             w = item.word
@@ -209,16 +216,17 @@ def make_session(
             )
             if w.span is None:
                 # A lone comma or full stop has no sound, so there is nothing to check.
-                issues = [w.status] if w.status != "punctuation" else []
+                silent = w.status == "punctuation" or index == 1 and usual and is_marker(w.text)
+                issues = [] if silent else [w.status]
             else:
                 issues = ["weak_timing"] * w.weak + [item.reason] * (item.speaker_id is None)
             review.extend(dict(word_id=word_id, chunk_id=w.chunk_id, issue=x) for x in issues)
-        for m in re.finditer("<is>", chunk.text):
+        for m in MARKER.finditer(chunk.text, tag.end() if usual else 0):
             review.append(
                 dict(
                     chunk_id=chunk.id,
                     issue="possible ASR marker",
-                    marker="<is>",
+                    marker=m.group(),
                     char_range=list(m.span()),
                 )
             )
@@ -262,7 +270,7 @@ def make_session(
                 uncertain_word_ids=[
                     word_ids[id(item)] for item in unsure if item.word.status != "punctuation"
                 ],
-                text=" ".join(item.word.text for item in group),
+                text=" ".join(spoken(item.word.text) for item in group),
                 # Without word times, the window tells whether the voice was quiet.
                 quiet_voice=any(map(is_quiet, timed))
                 or not timed

@@ -11,11 +11,11 @@ import numpy as np
 import parrotletx as px
 from parrotletx.alignment.multilingual import align_multilingual
 from parrotletx.alignment.router import bounded_gaps, second_language
-from parrotletx.alignment.wav2vec2 import Wav2Vec2Aligner
+from parrotletx.alignment.wav2vec2 import Wav2Vec2Aligner, labels_for
 from parrotletx.schema import Chunk, Span, Timeline, Turn, Word
 from parrotletx.session import make_session
 
-HINDI = {"न": 1, "ह": 2, "|": 3}
+HINDI = {"न": 1, "ह": 2, "|": 3, "[UNK]": 4}
 ENGLISH = {"a": 1, "b": 2, "|": 3}
 
 
@@ -28,7 +28,9 @@ def aligner(vocab, **options):
         def eval(self):
             return self
 
-    tokenizer = SimpleNamespace(get_vocab=lambda: vocab, word_delimiter_token="|")
+    tokenizer = SimpleNamespace(
+        get_vocab=lambda: vocab, word_delimiter_token="|", unk_token_id=vocab.get("[UNK]")
+    )
     return Wav2Vec2Aligner(
         SimpleNamespace(tokenizer=tokenizer), Model(), min_score=0.5, language="test", **options
     )
@@ -36,7 +38,7 @@ def aligner(vocab, **options):
 
 def scores(*rows):
     """One dict of label to probability per frame. The rest goes to the blank label."""
-    result = np.full((len(rows), 4), 1e-6)
+    result = np.full((len(rows), 5), 1e-6)
     for line, row in zip(result, rows):
         for label, value in row.items():
             line[label] = value
@@ -73,6 +75,35 @@ class AlignerTests(unittest.TestCase):
             self.assertEqual(targets, ([1, 9, 2], [(0, 1), None, (2, 3)]))
         # Only the reason differs. The times of the other words stay where they were.
         self.assertEqual([w.span for w in strict], [w.span for w in extended])
+
+    def test_letter_that_the_model_lacks(self):
+        """The Hindi model has no candra O, so words such as doctor had no time and no speaker."""
+        chunk = Chunk("c", Span(0, 70), "ह नॉन ह")
+        frames = scores({2: 0.9}, {3: 0.9}, {1: 0.9}, {}, {1: 0.8}, {3: 0.9}, {2: 0.9})
+        strict = aligner(HINDI).decode(frames, chunk)
+        self.assertEqual([w.status for w in strict], ["aligned", "unsupported_script", "aligned"])
+        extended = aligner(HINDI, extended=True).decode(frames, chunk)
+        self.assertEqual([w.span for w in extended], [Span(0, 10), Span(20, 50), Span(60, 70)])
+        # The score comes from the known letters, and the time is never called certain.
+        self.assertAlmostEqual(extended[1].score, 0.8)
+        self.assertEqual([w.weak for w in extended], [False, True, False])
+        self.assertEqual([extended[i].span for i in (0, 2)], [strict[i].span for i in (0, 2)])
+
+    def test_most_letters_must_be_known(self):
+        for word, expected in (
+            ("नॉन", [1, 4, 1]),
+            ("नॉ", [1, 4]),
+            ("ॉन।", [4, 1]),
+            ("नॉॉ", None),
+            ("ॉ", None),
+            ("ab", None),
+            ("ನೋ", None),
+            ("नॉ5", None),
+            ("न+", None),
+        ):
+            with self.subTest(word=word):
+                self.assertEqual(labels_for(word, HINDI, "|", 0, 4), expected)
+        self.assertIsNone(labels_for("नॉन", HINDI, "|", 0))
 
 
 class GapTests(unittest.TestCase):
@@ -158,29 +189,43 @@ class MixedWindowTests(unittest.TestCase):
             [("en", "a", Span(1000, 1020)), ("en", "b 5 a", Span(1060, 1150))],
         )
 
-    def test_isolated_route(self):
+    def isolated(self, chunk, extended):
         with TemporaryDirectory() as tmp:
             paths = {k: Path(tmp) / k for k in ("hi", "en")}
             for lang, vocab in (("hi", HINDI), ("en", ENGLISH)):
                 paths[lang].mkdir()
                 (paths[lang] / "vocab.json").write_text(json.dumps(vocab))
-            self.check(
-                lambda extended: align_multilingual(
-                    self.audio,
-                    [self.CHUNK],
-                    paths,
-                    lambda lang: self.provider(lang, extended),
-                    extended=extended,
-                )
+            return align_multilingual(
+                self.audio,
+                [chunk],
+                paths,
+                lambda lang: self.provider(lang, extended),
+                extended=extended,
             )
 
-    def test_in_process_route(self):
-        def run(extended):
-            providers = [self.provider(lang, extended) for lang in ("hi", "en")]
-            router = px.AlignmentRouter(providers, extended=extended)
-            return px.align(self.audio, [self.CHUNK], router)
+    def in_process(self, chunk, extended):
+        providers = [self.provider(lang, extended) for lang in ("hi", "en")]
+        return px.align(self.audio, [chunk], px.AlignmentRouter(providers, extended=extended))
 
-        self.check(run)
+    def test_isolated_route(self):
+        self.check(lambda extended: self.isolated(self.CHUNK, extended))
+
+    def test_in_process_route(self):
+        self.check(lambda extended: self.in_process(self.CHUNK, extended))
+
+    def test_missing_letter_on_both_routes(self):
+        sound = np.repeat([1, 0, 11, 9, 12, 0, 2, 0], 10).astype("float32")
+        self.audio = np.concatenate((np.zeros(1000, "float32"), sound))
+        chunk = Chunk("c", Span(1000, 1080), "a नॉह b")
+        for route in (self.isolated, self.in_process):
+            with self.subTest(route.__name__):
+                strict = [w.span for w in route(chunk, False)]
+                self.assertEqual(strict, [Span(1000, 1010), None, Span(1060, 1070)])
+                words = route(chunk, True)
+                self.assertEqual(
+                    [w.span for w in words], [Span(1000, 1010), Span(1020, 1050), Span(1060, 1070)]
+                )
+                self.assertEqual([w.weak for w in words], [False, True, False])
 
 
 class SessionTests(unittest.TestCase):

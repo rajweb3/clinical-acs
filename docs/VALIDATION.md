@@ -6,12 +6,12 @@ A worker keeps the recognizer loaded and processes a queue. Per-test results are
 
 | Environment (macOS arm64, CPU) | Passed | Failed | Skipped |
 |---|---:|---:|---:|
-| Python 3.11.18, source, model and speaker libraries | 204 | 0 | 0 |
-| Python 3.10.22, source, model libraries | 203 | 0 | 1 |
-| Python 3.11.18, installed wheel, model and speaker libraries | 204 | 0 | 0 |
-| Python 3.11.18, installed wheel, required dependencies only | 179 | 0 | 25 |
+| Python 3.11.18, source, model and speaker libraries | 214 | 0 | 0 |
+| Python 3.10.22, source, model libraries | 213 | 0 | 1 |
+| Python 3.11.18, installed wheel, model and speaker libraries | 214 | 0 | 0 |
+| Python 3.11.18, installed wheel, required dependencies only | 189 | 0 | 25 |
 
-The skipped tests need PyTorch, Transformers, SciPy or the speaker library. Python 3.12 was not run again for this release. 60 single changes that each disable one safeguard were applied in a temporary copy, and every one failed at least one test.
+The skipped tests need PyTorch, Transformers, SciPy or the speaker library. Python 3.12 was not run again for this release. 82 single changes that each disable one safeguard were applied in a temporary copy, and every one failed at least one test.
 
 ### T4 trial before the change
 
@@ -34,6 +34,30 @@ Text, word times and speakers were identical in all four. The normal run of the 
 | Largest use by the speaker model | 0.4 |
 | Free after closing | 14.4 |
 
+### First T4 run of the worker
+
+The operator built the 0.4.2 image on the g4dn.xlarge. The worker processed three short test recordings, each with two voices, with `configs/clinic.yaml`. This was before the two corrections below.
+
+| | English | Hindi | Kannada |
+|---|---:|---:|---:|
+| Length | 49 s | 40 s | 46 s |
+| Total time | 36 s | 40 s | 48 s |
+| Recognition, word timing, speakers | 15, 9, 10 s | 14, 17, 8 s | 17, 20, 8 s |
+| Words with a time | 111 of 114 | 89 of 96 | 74 of 75 |
+| Of these, weak | 6 | 33 | 19 |
+| Words with a speaker | 111 of 114 | 89 of 96 | 74 of 75 |
+| Voices | 2 | 2 | 2 |
+| Lowest free GPU memory | 2.8 GiB | 2.0 GiB | 2.0 GiB |
+
+The recognizer was loaded once, in 49 seconds. 3.8 GiB of GPU memory were free before and after every recording. There were no errors. The recordings have no reference text, so their error rates are not known.
+
+### Two corrections after that run
+
+- **Language tags.** Three of the six windows started with `<hi>` or `<en-in>`, and the conversation showed these tags as unknown speech.
+- **Missing letters.** Five Hindi words with ॉ or ः had no time and no speaker, among them the name of a medicine.
+
+A trial version of both corrections was replayed on a CPU, with the text of the T4 run and the real timing and speaker models. All 94 spoken words of the Hindi recording got a time and a speaker. No other word moved by more than 0.02 seconds. The name of the medicine starts at 11.34 seconds, and the sound after the pause before it starts at 11.30 seconds. In the English recording, only the tag disappeared. The final code has not run on the T4 yet.
+
 ### Local checks of the worker
 
 - **Same results.** The built-in recognizer with a miniature model processed four jobs, made of two recordings and different languages. Text, windows, review flags and provenance were equal to those of normal runs. These jobs had no word timing and no speakers. The T4 trial had both.
@@ -43,7 +67,7 @@ Text, word times and speakers were identical in all four. The normal run of the 
 
 ### Limits of this evidence
 
-- The worker and the run of 50 recordings have not run on the T4.
+- The run of 50 recordings and the two corrections have not run on the T4.
 - The recordings of the T4 trial are at most three minutes long. The memory for a long visit is not measured.
 - The miniature model shows that memory does not grow with the number of jobs. It says nothing about the amount on the T4.
 

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from parrotletx import Settings, load_audio, run_pipeline
+from parrotletx import Settings, load_audio, pipeline, run_pipeline
 from parrotletx.alignment.router import bounded_gaps
 from parrotletx.evaluation import evaluate
 from parrotletx.models import verify
@@ -127,6 +127,18 @@ class PipelineTests(unittest.TestCase):
         self.registry["custom_asr"] = Deterministic
         self.process(resume=True)
         self.assertTrue(read(self.out / "benchmark.json")["stages"]["vad"]["cached"])
+
+    def test_stage_revision_is_part_of_every_cache_key(self):
+        self.process()
+
+        def cached():
+            self.process(resume=True)
+            stages = read(self.out / "benchmark.json")["stages"]
+            return {name: row["cached"] for name, row in stages.items()}
+
+        self.assertEqual(set(cached().values()), {True})
+        with patch.object(pipeline, "STAGE_REVISION", pipeline.STAGE_REVISION + 1):
+            self.assertEqual(set(cached().values()), {False})
 
     def test_replay(self):
         src = self.base / "chunks.json"

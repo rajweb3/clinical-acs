@@ -6,6 +6,8 @@ from difflib import SequenceMatcher
 
 import numpy as np
 
+from .schema import is_marker, spoken
+
 
 def _normalized(text):
     """Words to compare. Punctuation separates them, and invisible characters do not count.
@@ -79,9 +81,10 @@ def _der(reference, hypothesis, duration):
 def evaluate(session, reference):
     if reference.get("audio_sha256") and reference["audio_sha256"] != session["audio"]["sha256"]:
         raise ValueError("Reference audio mismatch")
-    a, b = reference["transcript"], session["transcript"]
+    # A language tag of the recognizer is neither a word nor an error.
+    a, b = reference["transcript"], spoken(session["transcript"])
     ref, hyp = _normalized(a), _normalized(b)
-    words = session["words"]
+    words = [w for w in session["words"] if not is_marker(w["text"])]
     result = {
         "failed_windows": len(session.get("failed_intervals") or []),
         "strict_wer": _rate(a.split(), b.split()),

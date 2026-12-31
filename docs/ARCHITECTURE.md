@@ -169,6 +169,7 @@ The candidates are acoustic models for experiments. Their ASR results do not est
 | A letter scores below `min_token_score` | Untimed, `low_evidence` | Timed, `weak_timing: true` and a review flag |
 | English words at the start or end of a window | Untimed | Retried between the window edge and the nearest timed word |
 | English words next to a number or marker | Untimed | Retried. The number or marker stays untimed |
+| A Hindi word with a letter that the model lacks, such as ॉ, ऑ or ः | Untimed | Timed by its other letters if at least half are known. Always `weak_timing: true` |
 | A lone punctuation mark | `unsupported_script` with a flag | `punctuation` without a flag |
 
 A weak time is an acoustic result, never an interpolation. On one Hindi-English clip, small changes to the audio moved 18 of 119 Hindi words by more than 0.15 seconds. Of these, 17 were marked weak, and 1 of the 45 unmarked words moved. Treat a weak time as a place to listen, and check the speaker of such a word when it matters.
@@ -179,6 +180,7 @@ A weak time is an acoustic result, never an interpolation. On one Hindi-English 
 |---|---|
 | `sambhu1`, first source chunk | Allow multiple speakers inside the chunk. Check turn changes against the WAV. |
 | `sambhu2`, second chunk | Keep both `<is>` markers in raw text. Flag each occurrence and exclude it from speech alignment pending review. |
+| A window that starts with a language tag, such as `<hi>` or `<en-in>` | Keep the tag in the raw text and in `words` with the status `marker`. Show it in no conversation line. Flag it only if it stands in another place or names a language that was not selected. Treat a window with nothing but a tag as missing text. |
 | `sambhu2`, transition into `Vitamin B3` | Keep the source token intact. Leave a token containing digits untimed until a validated spoken-form adapter is available. |
 | `Montek LC` and `Montac LC` in different recordings | Retain each spelling. A similar sound does not justify merging medication names. |
 
@@ -208,7 +210,7 @@ Community-1 learns a voice only from parts of the recording in which one person 
 
 ### Readable conversation
 
-`conversation` in the session and `conversation.txt` join words into lines without choosing a speaker for any word. A word without a speaker stays inside a line only when the same speaker is known on both sides within five seconds and no other voice has more of that word. The text shows it as `[? word]` when another voice was present or the speaker paused around it. Numbers never have a time, so without this rule every dose would carry a mark that looks like doubt about the number. Every other word without a speaker gets an `UNKNOWN` line. Lines never cross a failed interval. `words` and `utterances` keep their earlier meaning.
+`conversation` in the session and `conversation.txt` join words into lines without choosing a speaker for any word. A word without a speaker stays inside a line only when the same speaker is known on both sides within five seconds and no other voice has more of that word. The text shows it as `[? word]` when another voice was present or the speaker paused around it. Numbers never have a time, so without this rule every dose would carry a mark that looks like doubt about the number. Every other word without a speaker gets an `UNKNOWN` line. Lines never cross a failed interval. A language tag of the recognizer is in no line, because nobody said it. `words` and `utterances` keep their earlier meaning and contain every tag.
 
 ## 6. Session format and replay
 

@@ -4,7 +4,7 @@ import gc
 import sys
 
 from .errors import WindowFailure
-from .schema import RATE, Chunk, FailedWindow, window_id
+from .schema import RATE, Chunk, FailedWindow, spoken, window_id
 
 
 def script_flags(chunks):
@@ -95,11 +95,12 @@ def transcribe_windows(
                 continue
             if not isinstance(outputs[key], str):
                 raise ValueError("ASR returned a result that is not text")
-            if not outputs[key].strip() and key in tentative:
-                empty.append(key)
-                continue
-            if not outputs[key].strip():
-                reasons[key] = "empty_transcript"
+            if not spoken(outputs[key]).strip():
+                # A language tag alone is not a transcript either.
+                if key in tentative:
+                    empty.append(key)
+                else:
+                    reasons[key] = "empty_transcript"
                 continue
             done[key] = Chunk(key, span, outputs[key], key in getattr(asr, "limited", ()))
             if store is not None:

@@ -56,7 +56,8 @@ Test classes are independent, so the slower ones can run at the same time, for e
 | File | What it covers |
 |---|---|
 | `tests/test_scripts.py` | Letters per language, the decoder filter in real greedy decoding, numerical guard order, finished batch rows, flags across resume and replay, and cache keys |
-| `tests/test_word_times.py` | Weak words, window edges, runs with numbers, punctuation, and that strict timing gives the earlier result. Both alignment routes get the same cases |
+| `tests/test_word_times.py` | Weak words, letters that the model lacks, window edges, runs with numbers, punctuation, and that strict timing gives the earlier result. Both alignment routes get the same cases |
+| `tests/test_language_tags.py` | Tags such as `<hi>` in the source text, the conversation, the review flags, the error rates and a window with nothing else |
 | `tests/test_speakers.py` | The separate library. A stand-in package proves that only the speaker worker imports it, that its version invalidates the stage, and that a missing library stops the run before any stage |
 | `tests/test_quiet_speech.py` | A voice far below the main one, short replies in long silence, edges, sounds without words, flags, restart and replay |
 | `tests/test_replay.py` | A replay reports its own findings, keeps those about the text and keeps remarks by people |

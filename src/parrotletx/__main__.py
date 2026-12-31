@@ -15,7 +15,7 @@ from .jobs import JobQueue, seconds_between
 from .models import LOCK, fetch, required, verify
 from .pipeline import run_pipeline, software
 from .resources import survey
-from .schema import RATE
+from .schema import MARKER, RATE
 from .service import serve
 from .storage import read, read_verified_run
 from .transcribe import parse_failed
@@ -185,7 +185,7 @@ def execute(args):
             "audio_seconds": len(audio) / RATE,
             "chunks": len(chunks),
             "covered_seconds": sum(c.span.end - c.span.start for c in chunks) / RATE,
-            "markers": sum(c.text.count("<is>") for c in chunks),
+            "markers": sum(len(MARKER.findall(c.text)) for c in chunks),
             "over_30s": sum(c.span.end - c.span.start > 30 * RATE for c in chunks),
             "failed_intervals": len(parse_failed(read(args.chunks))) if args.chunks else 0,
             "check": "bounds_only",

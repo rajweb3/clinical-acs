@@ -3,10 +3,10 @@ macOS arm64, CPU only. Model libraries: PyTorch and torchaudio 2.9.1, Transforme
 Speaker library: Transformers 5.27.1 in its own directory. It needs Python 3.11 or later.
 EC2 helper tests used simulated docker, nvidia-smi and free, and a local flock replacement.
 
-A  Python 3.11.18, source, model and speaker libraries: passed 204, failed 0, skipped 0, total 204
-B  Python 3.10.22, source, model libraries: passed 203, failed 0, skipped 1, total 204
-C  Python 3.11.18, installed wheel, model and speaker libraries: passed 204, failed 0, skipped 0, total 204
-D  Python 3.11.18, installed wheel, required dependencies only: passed 179, failed 0, skipped 25, total 204
+A  Python 3.11.18, source, model and speaker libraries: passed 214, failed 0, skipped 0, total 214
+B  Python 3.10.22, source, model libraries: passed 213, failed 0, skipped 1, total 214
+C  Python 3.11.18, installed wheel, model and speaker libraries: passed 214, failed 0, skipped 0, total 214
+D  Python 3.11.18, installed wheel, required dependencies only: passed 189, failed 0, skipped 25, total 214
 
 Test                                                                                             A     B     C     D
 test_asr_api.ExampleTests.test_exit_status                                                       pass  pass  pass  pass
@@ -98,6 +98,12 @@ test_jobs.QueueTests.test_one_worker_and_a_private_directory                    
 test_jobs.QueueTests.test_recovery                                                               pass  pass  pass  pass
 test_jobs.QueueTests.test_simultaneous_submissions_and_claims                                    pass  pass  pass  pass
 test_jobs.QueueTests.test_unsuccessful_jobs_can_be_submitted_again                               pass  pass  pass  pass
+test_language_tags.TagTests.test_a_joined_tag_does_not_cost_the_time_of_a_word                   pass  pass  pass  pass
+test_language_tags.TagTests.test_a_tag_alone_is_a_missing_text                                   pass  pass  pass  pass
+test_language_tags.TagTests.test_conversation_has_no_tags                                        pass  pass  pass  pass
+test_language_tags.TagTests.test_only_unusual_tags_need_a_review                                 pass  pass  pass  pass
+test_language_tags.TagTests.test_scores_and_counts_ignore_tags                                   pass  pass  pass  pass
+test_language_tags.TagTests.test_what_is_a_tag                                                   pass  pass  pass  pass
 test_native.TensorTests.test_batch_embeddings                                                    pass  pass  pass  skip
 test_native.TensorTests.test_oom_split                                                           pass  pass  pass  skip
 test_native.TensorTests.test_small_real_networks                                                 pass  pass  pass  skip
@@ -113,6 +119,7 @@ test_pipeline.PipelineTests.test_real_windows                                   
 test_pipeline.PipelineTests.test_reject_invalid_audio                                            pass  pass  pass  pass
 test_pipeline.PipelineTests.test_replay                                                          pass  pass  pass  pass
 test_pipeline.PipelineTests.test_silent                                                          pass  pass  pass  pass
+test_pipeline.PipelineTests.test_stage_revision_is_part_of_every_cache_key                       pass  pass  pass  pass
 test_pipeline.PipelineTests.test_tamper                                                          pass  pass  pass  pass
 test_pipeline.PipelineTests.test_verified_export                                                 pass  pass  pass  pass
 test_public_native.RealNetworkTest.test_public_load_and_transcribe                               pass  pass  pass  skip
@@ -197,12 +204,15 @@ test_speakers.SettingsTests.test_provider_choice                                
 test_speakers.WorkerTests.test_library_is_used_by_the_speaker_stage_only                         pass  pass  pass  skip
 test_speakers.WorkerTests.test_problems_are_reported_before_any_stage                            pass  pass  pass  skip
 test_speakers.WorkerTests.test_verify_without_names_uses_the_profile                             pass  pass  pass  skip
+test_word_times.AlignerTests.test_letter_that_the_model_lacks                                    pass  pass  pass  pass
 test_word_times.AlignerTests.test_lone_punctuation                                               pass  pass  pass  pass
+test_word_times.AlignerTests.test_most_letters_must_be_known                                     pass  pass  pass  pass
 test_word_times.AlignerTests.test_weak_words                                                     pass  pass  pass  pass
 test_word_times.GapTests.test_language_choice                                                    pass  pass  pass  pass
 test_word_times.GapTests.test_window_edges                                                       pass  pass  pass  pass
 test_word_times.MixedWindowTests.test_in_process_route                                           pass  pass  pass  pass
 test_word_times.MixedWindowTests.test_isolated_route                                             pass  pass  pass  pass
+test_word_times.MixedWindowTests.test_missing_letter_on_both_routes                              pass  pass  pass  pass
 test_word_times.SessionTests.test_settings                                                       pass  pass  pass  pass
 test_word_times.SessionTests.test_weak_times_stay_visible                                        pass  pass  pass  pass
 test_worker_integration.BuiltInRecognizerTests.test_corrupted_models_are_rejected                pass  pass  pass  skip

@@ -1,9 +1,23 @@
 """Half-open sample intervals on the original 16 kHz timeline."""
 
+import re
 from dataclasses import dataclass
 from typing import Protocol, Sequence
 
 RATE = 16000
+# The recognizer can write a language tag, such as <hi>, <en-in> or <is>. Nobody said it.
+MARKER = re.compile(r"<([a-z]{2,3})(?:-[a-z]{2,4})?>", re.IGNORECASE)
+
+
+def spoken(text):
+    """The text without language tags. The source text always keeps them."""
+    return MARKER.sub("", text)
+
+
+def is_marker(word):
+    """True for a tag alone or next to punctuation, but not for a tag that touches a word."""
+    rest = spoken(word)
+    return rest != word and not any(c.isalnum() for c in rest)
 
 
 @dataclass(frozen=True, order=True)

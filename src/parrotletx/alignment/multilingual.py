@@ -17,7 +17,9 @@ def align_multilingual(audio, chunks, paths, load, *, extended=False):
     }
 
     def supported(lang, word):
-        return labels_for(word, vocabs[lang], "|", -1) is not None
+        vocab = vocabs[lang]
+        unknown = vocab.get("[UNK]", vocab.get("<unk>")) if extended else None
+        return labels_for(word, vocab, "|", -1, unknown) is not None
 
     def choose(text):
         words = text.split()
