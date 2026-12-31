@@ -45,14 +45,31 @@ A first version measured the volume over 20 seconds and found only 40% and 13% o
 
 **With the real timing and speaker models.** The given text of the public Kannada clip was replayed on the new windows, on a CPU. All 122 words got a time, and 66 of the 70 words of the quiet readers got a label of their own. In both public clinic visits with recovered speech, the speaker model hears a voice at the same moment, although it never saw the result of the check.
 
+### T4 run
+
+The operator built the 0.4.1 image on the g4dn.xlarge and ran three recordings offline with `configs/clinic.yaml`.
+
+| | Kannada read speech | Hindi-English clip | English call |
+|---|---:|---:|---:|
+| Text compared with 0.4.0 | 80 words before, 121 of 122 now | identical | identical |
+| Word error rate, before and now | 42.6%, 13.9% | 11.2%, 11.2% | no reference |
+| Letter error rate, before and now | 31.8%, 2.5% | 8.1% now | no reference |
+| Quiet speech recovered | 24.5 s | 0 s | 0 s |
+| Words with a time | 121 of 121 | 172 of 177 | 363 of 363 |
+| Of these, weak | 70 | 121 | 65 |
+| Words with a speaker | 120 of 121 | 156 of 177 | 360 of 363 |
+| Total time | 177 s | 114 s | 130 s |
+
+Both Kannada rates use the scoring of 0.4.1. Of the 17 remaining word errors, 13 are spacing or one or two letters, and 4 are wrong words. No recovered sound stayed without words. The two first words of the first quiet sentence were placed too early, next to the end of the loud one. The Kannada run was the first after a start of the instance and took longer, probably because the model was read from a cold disk.
+
 ### Replay and exit status
 
 A session made without word times and speakers, replayed with both, kept six outdated findings in 0.4.0. It now keeps none of them and reports how many it replaced. The ASR-only path returned 0 for a recording with missing text and now returns 3.
 
 ### Limits of this evidence
 
-- The 0.4.1 image has not run on the T4. How the recognizer handles recovered quiet speech is known only from four quiet Kannada sentences in the run of 0.4.0. It got one of them completely and three in part, and their text was mostly correct.
-- No recording from a clinic room with a distant patient was available.
+- No recording from a clinic room with a distant patient was available. The quiet voices in the T4 run are read speech, recorded separately from the loud ones.
+- One Kannada clip has a reference text. No real Kannada conversation was tested.
 - A reply shorter than 0.4 seconds that stands alone in silence can still be missed.
 
 ## 0.4.0 · 31 December 2026

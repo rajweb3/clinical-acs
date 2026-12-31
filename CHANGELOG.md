@@ -24,7 +24,8 @@ Fixes from the first T4 run of 0.4.0 and an independent review. `configs/t4.yaml
 ### Tests
 
 - 19 new tests, 165 in total. They pass on Python 3.10 and 3.11 and against the installed wheel. 30 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
-- **Not tested:** the 0.4.1 image and recovered speech with the production recognizer on the T4.
+- On the T4, a public Kannada clip went from 80 to 121 of 122 words. The text of a Hindi-English and an English recording did not change.
+- **Not tested:** a recording from a clinic room with a distant patient, and a real Kannada conversation.
 
 ### Compatibility
 

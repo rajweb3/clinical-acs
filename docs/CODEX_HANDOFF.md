@@ -6,7 +6,7 @@ Open the extracted folder containing `pyproject.toml` and `AGENTS.md`. The local
 
 An independent review and the first Kannada run on the T4 led to four changes. The detector looks again for quiet voices when `quiet_speech` is on. A replay no longer repeats outdated findings. The ASR-only path returns status 3 for incomplete recordings. The T4 results of 0.4.0 are in the [validation record](VALIDATION.md). `configs/clinic.yaml` turns the new check on, and `configs/t4.yaml` still keeps the behavior of 0.3.1.
 
-The next step is a T4 run with the public Kannada clip, which lost 42 of 122 words before, and the two earlier recordings, whose text must not change. After that, keeping the recognizer loaded between recordings saves about 50 seconds each time.
+The T4 run recovered 41 of the 42 missing words of the public Kannada clip and left the text of the two other recordings unchanged. The next step is to keep the recognizer loaded between recordings, which saves about 50 seconds each time. After that, the pipeline needs recordings from a clinic room, made with consent.
 
 ## Changes in 0.4.0
 

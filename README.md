@@ -4,7 +4,7 @@
 
 Turn a consultation recording into a reviewable session. Start from audio or replay saved ASR chunks against the original recording. Text is preserved when word timing or speaker identity cannot be resolved. Every session requires clinician review. Clinical notes and speaker roles are outside this package.
 
-**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.4.0 ran on the target T4 with the clinic profile in Hindi-English, English and Kannada. The check for quiet voices in 0.4.1 still needs its own T4 run. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
+**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.4.1 ran on the target T4 with the clinic profile in Hindi-English, English and Kannada. A recording from a clinic room and a real Kannada conversation are still missing. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
 
 ## Transcribe with one model load
 

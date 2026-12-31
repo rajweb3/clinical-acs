@@ -1,6 +1,6 @@
 # AWS pilot runbook
 
-Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The 0.4.0 container ran on the T4. The 0.4.1 container has not been tested there.
+Use a dedicated checkout on the Ubuntu EC2 host. These commands assume Docker, the NVIDIA container runtime and a GPU available to this workload. No command here starts or stops another deployment. Use the checked-in helpers from the repository root. The runbook applies to this release candidate. The 0.4.1 container ran on the T4.
 
 ## 1. Verify resources first
 
