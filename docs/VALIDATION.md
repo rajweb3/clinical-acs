@@ -72,6 +72,32 @@ A replay on a CPU with the real models had given the same result for Hindi. Ther
 
 A third T4 run with this correction gave the expected result. No word of the English and Kannada recordings moved compared with the first run, no speaker changed, and all 94 words of the Hindi recording kept their time and speaker.
 
+### Stability run on the T4
+
+The final code processed three recordings in turn, 50 jobs in total, in 51 minutes.
+
+| | Hindi-English clip | English call | Kannada read speech |
+|---|---:|---:|---:|
+| Jobs | 17 | 17 | 16 |
+| Different results | 1 | 1 | 1 |
+| Words, times and speakers equal to 0.4.1 | yes | yes | yes |
+| Median time | 46.5 s | 68.5 s | 63.1 s |
+| Shortest and longest | 45.6 and 54.7 s | 67.8 and 69.9 s | 62.4 and 79.1 s |
+
+The recognizer was loaded once, in 52 seconds. There was no error and no second attempt.
+
+| Free memory | After the first job | After the last job | Lowest |
+|---|---:|---:|---:|
+| GPU | 3.8 GiB | 3.8 GiB | 1.8 GiB |
+| Host | 11.2 GiB | 11.3 GiB | 8.8 GiB |
+
+Four special cases ran before it.
+
+- **Killed process.** The engine was killed after 4 of 8 windows of the English call. A new engine started by itself and reused the 4 windows. The result is equal to 0.4.1.
+- **Stop and start.** The worker was stopped during the Kannada recording. The job went back to the queue, and the next worker reused 2 of 5 windows. The result is equal to 0.4.1.
+- **Cancel.** A running job ended as `cancelled`.
+- **15 minutes.** The English call, five times in a row, took 271 seconds. Recognition took 229 of them, speech detection 15, word timing 15 and speakers 11. 1,812 of 1,829 words have a speaker, and there are two voices. At least 2.3 GiB of GPU memory and 9.4 GiB of host memory stayed free.
+
 ### Local checks of the worker
 
 - **Same results.** The built-in recognizer with a miniature model processed four jobs, made of two recordings and different languages. Text, windows, review flags and provenance were equal to those of normal runs. These jobs had no word timing and no speakers. The T4 trial had both.
@@ -81,9 +107,9 @@ A third T4 run with this correction gave the expected result. No word of the Eng
 
 ### Limits of this evidence
 
-- The run of 50 recordings has not run on the T4.
-- The recordings of the T4 trial are at most three minutes long. The memory for a long visit is not measured.
-- The miniature model shows that memory does not grow with the number of jobs. It says nothing about the amount on the T4.
+- The stability run repeats three recordings. It says nothing about the quality of the text on new recordings.
+- The recording of 15 minutes repeats one call of three minutes. A real long visit was not tested.
+- No recording from a clinic room was available, and no reference text for the three short recordings.
 
 ## 0.4.1 · 31 December 2026
 

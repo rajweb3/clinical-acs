@@ -31,7 +31,8 @@ The recognizer stays loaded between recordings. All commands, Python calls and f
 - 51 new tests, 216 in total. They pass on Python 3.10 and 3.11 and against the installed wheel. 92 deliberate faults in the new code were all caught. See the [validation record](docs/VALIDATION.md).
 - In a T4 trial before this release, four recordings gave identical sessions with the recognizer kept loaded. Each took 44 to 66 seconds instead of 114 to 177.
 - On the T4, the worker processed three recordings in English, Hindi and Kannada with one model load, before and after the two fixes. With them, all 94 words of the Hindi recording have a time and a speaker instead of 89.
-- **Not tested:** 50 recordings in a row on the T4.
+- On the T4, 50 recordings in a row with one loaded model gave the same words, times and speakers as 0.4.1, without an error and without shrinking memory. A killed process and a stopped worker continued with their saved windows. A recording of 15 minutes took 271 seconds.
+- **Not tested:** a recording from a clinic room, a real visit of 15 minutes and a real Kannada conversation.
 
 ### Compatibility
 

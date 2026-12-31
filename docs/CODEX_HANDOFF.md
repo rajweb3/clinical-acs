@@ -8,7 +8,7 @@ A worker keeps the recognizer loaded and processes a private queue. Read the sec
 
 The first T4 run of the worker led to two corrections. Language tags of the recognizer are in no conversation line, and Hindi words with a letter that the timing model lacks get a time. Both are confirmed on the T4. A second run showed that English words must be kept away from the Kannada timing model, and a third one confirmed that correction. `STAGE_REVISION` in `pipeline.py` is part of every cache key. Raise it when a stage changes its result within one version.
 
-The next step is the stability run of 50 jobs. After that come keeping the small models loaded, which takes 17 to 29 seconds per recording now, and running the speaker model next to recognition. A web service belongs on top of the queue, in a later release.
+The stability run of 50 jobs passed on the T4. The next step is recordings from a clinic room, made with consent. For speed, look at recognition first. It takes 229 of the 271 seconds for a recording of 15 minutes, so a measured trial of larger batches, or recognition during the visit, would save more than keeping the small models loaded. A web service belongs on top of the queue, in a later release.
 
 ## Changes in 0.4.1
 
