@@ -4,7 +4,39 @@
 
 Turn a consultation recording into a reviewable session. Start from audio or replay saved ASR chunks against the original recording. Text is preserved when word timing or speaker identity cannot be resolved. Every session requires clinician review. Clinical notes and speaker roles are outside this package.
 
-**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.4.1 ran on the target T4 with the clinic profile in Hindi-English, English and Kannada. The worker of 0.4.2 processed 50 recordings in a row there, with one model load, without an error and with the same results as 0.4.1. A recording from a clinic room and a real Kannada conversation are still missing. See [measured results](docs/VALIDATION.md) before interpreting timestamps or deploying.
+**Release status** — The CLI, Python API, local models, stage runner, evaluation tools and offline review page are implemented. 0.4.1 ran on the target T4 with the clinic profile in Hindi-English, English and Kannada. The worker of 0.4.2 processed 50 recordings in a row there, with one model load, without an error and with the same results as 0.4.1. A recording from a clinic room and a real Kannada conversation are still missing. See the [measured performance](#performance) and the full [validation record](docs/VALIDATION.md) before interpreting timestamps or deploying.
+
+## Performance
+
+Measured with 0.4.2 on one NVIDIA Tesla T4 (AWS `g4dn.xlarge`). Everything ran offline with `configs/clinic.yaml`, and the worker kept the recognizer loaded.
+
+| Recording | Length | Processing time | Words with a speaker | Word error rate | Letter error rate |
+|---|---:|---:|---:|---:|---:|
+| Hindi-English clip | 70 s | 47 s | 156 of 176 | 11.2% | 8.1% |
+| Kannada, read sentences | 106 s | 63 s | 120 of 121 | 13.9% | 2.5% |
+| English call | 180 s | 69 s | 360 of 363 | – | – |
+| Short visit in English | 49 s | 35 s | 111 of 113 | – | – |
+| Short visit in Hindi | 40 s | 39 s | 94 of 94 | – | – |
+| Short visit in Kannada | 46 s | 48 s | 74 of 75 | – | – |
+| English call, five times in a row | 15 min | 271 s | 1,812 of 1,829 | – | – |
+
+A dash means that no reference text exists. The first three times are medians of 16 or 17 runs. The others are single runs.
+
+| Resource | Measured |
+|---|---|
+| Loading the recognizer | 49 to 64 s, once per start of the worker |
+| Recognition | 0.25 to 0.37 s per second of audio, fastest for English |
+| Word timing and speakers | 18 to 38 s per recording |
+| GPU memory | At most 10.9 GiB for recognition. At least 1.8 of 15 GiB stayed free in the later stages |
+| Host memory | At least 8.8 of 16 GiB stayed free |
+| 50 recordings in a row | No error, the same result for the same recording every time, no growth in memory |
+| Killed process | A new one started by itself and continued with the saved windows |
+
+**How to read these numbers**
+
+- The error rates come from two recordings with 314 words of reference text. They are a first sign, not an accuracy claim. All medicine names in the Hindi-English clip were recognized correctly.
+- The speaker column counts words that received a label. It does not say that every label is right. A listener confirmed the speakers of the English call. In two AI-generated visits, one person received two labels.
+- No recording from a clinic room has been measured yet.
 
 ## Transcribe with one model load
 
